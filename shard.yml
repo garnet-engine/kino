@@ -8,8 +8,11 @@ authors:
 
 dependencies:
   kino-h264:
-    path: ../kino-h264
+    github: garnet-engine/kino-h264
+    branch: main
   kino-aac:
-    path: ../kino-aac
+    github: garnet-engine/kino-aac
+    branch: main
   kino-mp4:
-    path: ../kino-mp4
+    github: garnet-engine/kino-mp4
+    branch: main
