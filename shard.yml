@@ -1,0 +1,15 @@
+name: kino
+version: 0.1.0
+description: Pure-Crystal video and audio encoding framework (H.264 + AAC-LC + MP4)
+crystal: ">= 1.19.1"
+license: MIT
+authors:
+  - Stephen Belanger <admin@stephenbelanger.com>
+
+dependencies:
+  kino-h264:
+    path: ../kino-h264
+  kino-aac:
+    path: ../kino-aac
+  kino-mp4:
+    path: ../kino-mp4
