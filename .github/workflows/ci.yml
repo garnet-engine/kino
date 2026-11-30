@@ -20,6 +20,11 @@ jobs:
         with:
           crystal: 1.19.1
 
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
+
       - name: Configure access to private garnet-engine shards
         env:
           GARNET_SHARDS_TOKEN: ${{ secrets.GARNET_SHARDS_TOKEN }}
@@ -32,4 +37,4 @@ jobs:
         run: shards install
 
       - name: Run specs
-        run: CRYSTAL_PATH="src:$(crystal env CRYSTAL_PATH)" crystal spec
+        run: CRYSTAL_PATH="$(crystal env CRYSTAL_PATH):src" crystal spec
