@@ -70,11 +70,13 @@ module Kino::Audio
     getter channels : Int32
     getter current_frame : Int64 = 0_i64
 
+    alias SubDecoder = FLAC::Decoder | Opus::Decoder | MP3::Decoder
+
     @reader : MP4::Reader
     @track : MP4::TrackInfo
     @mode : Mode
     @aac : AAC::FrameDecoder? = nil
-    @sub_decoder : FLAC::Decoder | Opus::Decoder | MP3::Decoder | Nil = nil
+    @sub_decoder : SubDecoder? = nil
     @pcm_buf : Slice(Float32) = Slice(Float32).empty
     @pcm_frames : Int32 = 0
     @pcm_cursor : Int32 = 0
