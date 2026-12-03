@@ -1,6 +1,6 @@
 name: kino
 version: 0.1.0
-description: Pure-Crystal video and audio encoding framework (H.264 + AAC-LC + MP4)
+description: Pure-Crystal video and audio encoding/decoding framework (H.264, AAC-LC, MP4, WAV, AIFF/CAF, FLAC, MP3, Ogg Vorbis, Ogg Opus)
 crystal: ">= 1.19.1"
 license: MIT
 authors:
@@ -15,4 +15,25 @@ dependencies:
     branch: main
   kino-mp4:
     github: garnet-engine/kino-mp4
+    branch: main
+  kino-wav:
+    github: garnet-engine/kino-wav
+    branch: main
+  kino-aiff:
+    github: garnet-engine/kino-aiff
+    branch: main
+  kino-flac:
+    github: garnet-engine/kino-flac
+    branch: main
+  kino-mp3:
+    github: garnet-engine/kino-mp3
+    branch: main
+  kino-ogg:
+    github: garnet-engine/kino-ogg
+    branch: main
+  kino-vorbis:
+    github: garnet-engine/kino-vorbis
+    branch: main
+  kino-opus:
+    github: garnet-engine/kino-opus
     branch: main
