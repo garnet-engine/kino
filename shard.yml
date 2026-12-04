@@ -7,6 +7,12 @@ authors:
   - Stephen Belanger <admin@stephenbelanger.com>
 
 dependencies:
+  kino-alac:
+    github: garnet-engine/kino-alac
+    branch: main
+  kino-pcm:
+    github: garnet-engine/kino-pcm
+    branch: main
   kino-hw:
     github: garnet-engine/kino-hw
     branch: main
