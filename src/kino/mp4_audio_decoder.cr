@@ -1,10 +1,11 @@
 module Kino::Audio
   # Streaming audio decoder for ISO BMFF / MP4 / M4A / fMP4 containers.
   # Demuxes the first audio track via `Kino::MP4::Reader` and decodes AAC-LC,
-  # FLAC, Opus, MP3, LPCM, or G.711 samples to interleaved `Float32` PCM.
+  # ALAC, FLAC, Opus, MP3, LPCM, or G.711 samples to interleaved `Float32` PCM.
   class MP4AudioDecoder
     private enum Mode
       AAC
+      ALAC
       FLAC
       Opus
       MP3
@@ -75,11 +76,13 @@ module Kino::Audio
     @reader : MP4::Reader
     @track : MP4::TrackInfo
     @mode : Mode
+    @alac : ALACDecoder? = nil
     @aac : AAC::FrameDecoder? = nil
     @sub_decoder : SubDecoder? = nil
     @pcm_buf : Slice(Float32) = Slice(Float32).empty
     @pcm_frames : Int32 = 0
     @pcm_cursor : Int32 = 0
+    @alac_seek_frame : Int64? = nil
     @skip_frames : Int64 = 0_i64
 
     def initialize(io : IO)
@@ -98,7 +101,11 @@ module Kino::Audio
       raise ArgumentError.new("MP4 seek frame must be non-negative") if frame < 0
       scale = @track.timescale > 0 ? @track.timescale.to_f64 / @sample_rate.to_f64 : 1.0
       target_ts = ((frame + Math.max(0_i64, @track.encoder_delay)).to_f64 * scale).round.to_i64
-      @reader.seek(@track.id, target_ts)
+      sought = @reader.seek(@track.id, target_ts)
+      if @mode == Mode::ALAC
+        raise Error.new("ALAC stream is not seekable") unless sought
+        @alac_seek_frame = frame
+      end
       @pcm_frames = 0
       @pcm_cursor = 0
       @skip_frames = 0_i64
@@ -154,6 +161,8 @@ module Kino::Audio
         end
       when ".mp3"
         Mode::MP3
+      when "alac"
+        Mode::ALAC
       when "fLaC"
         Mode::FLAC
       when "Opus"
@@ -167,6 +176,11 @@ module Kino::Audio
 
     private def setup_codec! : Nil
       case @mode
+      when Mode::ALAC
+        dec = ALACDecoder.new(@track.codec_config)
+        @alac = dec
+        @sample_rate = dec.sample_rate
+        @channels = dec.channels
       when Mode::AAC
         aac = @track.codec_config.empty? ? AAC::FrameDecoder.new(@sample_rate, @channels) : AAC::FrameDecoder.new(@track.codec_config)
         @aac = aac
@@ -299,6 +313,20 @@ module Kino::Audio
         @pcm_frames = AAC::FrameDecoder::FRAME_SAMPLES
         @pcm_cursor = 0
         true
+      when Mode::ALAC
+        if dec = @alac
+          @pcm_buf = dec.decode(sample.data)
+          if target = @alac_seek_frame
+            scale = @track.timescale > 0 ? @sample_rate.to_f64 / @track.timescale : 1.0
+            @skip_frames = Math.max(0_i64, target - (sample.dts * scale).round.to_i64)
+            @alac_seek_frame = nil
+          end
+          @pcm_frames = @pcm_buf.size // @channels
+          @pcm_cursor = 0
+          true
+        else
+          false
+        end
       when Mode::RawPCM
         decode_raw_pcm(sample.data)
       else
