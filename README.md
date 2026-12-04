@@ -1,6 +1,46 @@
 # Kino
 
-Pure Crystal audio and video encoding and decoding.
+Kino is the optional all-format facade. Its dependencies deliberately include
+all supported codecs. Applications that need selected formats should depend
+on the individual shards below, rather than on `kino`.
+
+- `kino-alac`: ALAC packets; no shard dependencies.
+- `kino-pcm`: PCM conversion and G.711; no shard dependencies.
+- `kino-aac`: AAC packets and ADTS streams; no runtime shard dependencies.
+- `kino-mp4`: MP4/M4A demuxing and muxing; no codec dependencies.
+- `kino-flac`, `kino-mp3`, `kino-wav`, `kino-aiff`: their audio formats.
+  WAV and AIFF share `kino-pcm`; AIFF also includes CAF.
+- `kino-vorbis`, `kino-opus`: audio codecs using `kino-ogg`.
+- `kino-h264`: H.264 using `kino-hw` for frame interchange/hardware support.
+
+For example, an ALAC/M4A-only application declares just `kino-alac` and
+`kino-mp4` in shard.yml, then composes them directly:
+
+```crystal
+require "kino-alac"
+require "kino-mp4"
+
+File.open("music.m4a") do |io|
+  reader = Kino::MP4::Reader.new(io)
+  track = reader.audio_tracks.find { |audio| audio.codec == "alac" } || raise "No ALAC track"
+  decoder = Kino::ALAC::Decoder.new(track.codec_config)
+  reader.each_sample(track.id) do |sample|
+    pcm = decoder.decode(sample.data)
+    # Consume interleaved Float32 PCM.
+  end
+end
+```
+
+AAC/ADTS needs only `require "kino-aac"` and
+`Kino::AAC.encode_adts(io, pcm, sample_rate: 44100, channels: 2)`.
+For audio-only M4A, encode AAC packets with `Kino::AAC::Encoder`, then
+pass them and an `MP4::AudioTrackConfig` to `Kino::MP4.write_audio`.
+Neither of these paths requires the umbrella facade.
+
+The facade owns format detection, channel conversion/resampling, container/codec
+coordination, and recording. Codec algorithms and container serialization live
+in their individual shards.
+
 
 ## Apple Lossless (ALAC)
 
@@ -25,7 +65,5 @@ File.open("music.m4a") do |io|
 end
 ```
 
-The ALAC algorithm was implemented with reference to Apple's Apache-2.0
-licensed ALAC decoder (Copyright 2011 Apple Inc.):
-https://github.com/macosforge/alac/tree/master/codec
-See [licenses/Apache-2.0.txt](licenses/Apache-2.0.txt).
+ALAC implementation, licensing, and packet API documentation live in the
+[kino-alac](https://github.com/garnet-engine/kino-alac) shard.

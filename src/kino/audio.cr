@@ -92,7 +92,7 @@ module Kino::Audio
                          MP3::Decoder | Vorbis::Decoder | Opus::Decoder |
                          AAC::ADTSDecoder | MP4AudioDecoder
 
-    alias CodecError = WAV::Error | AIFF::Error | FLAC::Error | MP3::Error |
+    alias CodecError = ALAC::Error | ::Kino::PCM::Error | WAV::Error | AIFF::Error | FLAC::Error | MP3::Error |
                        Ogg::Error | Vorbis::Error | Opus::Error | AAC::Error | MP4::Error
 
     getter format : Format
@@ -454,7 +454,7 @@ module Kino::Audio
     in .ogg_opus?
       Opus.encode(io, samples, sample_rate: sample_rate, channels: channels, bitrate: bitrate)
     in .aac?
-      encode_adts_aac(io, samples, sample_rate, channels, bitrate)
+      AAC.encode_adts(io, samples, sample_rate, channels, bitrate)
     in .mp4?
       encode_m4a(io, samples, sample_rate, channels, bitrate)
     end
@@ -469,248 +469,11 @@ module Kino::Audio
     io.to_slice
   end
 
-  private def self.encode_adts_aac(io : IO, samples : Slice(Float32), sample_rate : Int32, channels : Int32, bitrate : Int32) : Nil
-    enc = AAC::Encoder.new(sample_rate: sample_rate, channels: channels, bitrate: bitrate)
-    sr_idx = AAC::DecoderTables.sample_rate_index(sample_rate)
-    enc.encode_interleaved(samples) do |raw|
-      write_adts_header(io, raw.size, sr_idx, channels)
-      io.write(raw)
-    end
-    enc.flush do |raw|
-      write_adts_header(io, raw.size, sr_idx, channels)
-      io.write(raw)
-    end
-  end
-
-  private def self.write_adts_header(io : IO, payload_size : Int32, sr_idx : Int32, channels : Int32) : Nil
-    frame_len = payload_size + 7
-    hdr = Bytes.new(7)
-    hdr[0] = 0xFF_u8
-    hdr[1] = 0xF1_u8 # MPEG-4, Layer 0, no CRC
-    hdr[2] = ((1 << 6) | ((sr_idx & 0x0F) << 2) | ((channels >> 2) & 0x01)).to_u8
-    hdr[3] = (((channels & 0x03) << 6) | ((frame_len >> 11) & 0x03)).to_u8
-    hdr[4] = ((frame_len >> 3) & 0xFF).to_u8
-    hdr[5] = (((frame_len & 0x07) << 5) | 0x1F).to_u8
-    hdr[6] = 0xFC_u8
-    io.write(hdr)
-  end
-
   private def self.encode_m4a(io : IO, samples : Slice(Float32), sample_rate : Int32, channels : Int32, bitrate : Int32) : Nil
     enc = AAC::Encoder.new(sample_rate: sample_rate, channels: channels, bitrate: bitrate)
     frames = enc.encode_interleaved(samples)
     frames.concat(enc.flush)
-    write_m4a_container(io, frames, enc.audio_specific_config, sample_rate, channels, bitrate)
-  end
-
-  private def self.write_m4a_container(
-    io : IO,
-    frames : Array(Bytes),
-    asc : Bytes,
-    sample_rate : Int32,
-    channels : Int32,
-    bitrate : Int32,
-  ) : Nil
-    be = IO::ByteFormat::BigEndian
-    ftyp = mp4_box("ftyp") do |box|
-      box.write("M4A ".to_slice)
-      box.write_bytes(0_u32, be)
-      box.write("M4A mp42isom".to_slice)
-    end
-
-    mdat_size = frames.sum(&.size)
-    # Build moov first with placeholder chunk offset to compute exact mdat data offset (+faststart)
-    moov_probe = build_m4a_moov(frames, asc, sample_rate, channels, bitrate, 0_u32)
-    mdat_data_offset = (ftyp.size + moov_probe.size + 8).to_u32
-    moov = build_m4a_moov(frames, asc, sample_rate, channels, bitrate, mdat_data_offset)
-
-    io.write(ftyp)
-    io.write(moov)
-    io.write_bytes((mdat_size + 8).to_u32, be)
-    io.write("mdat".to_slice)
-    frames.each { |frame| io.write(frame) }
-  end
-
-  private def self.build_m4a_moov(
-    frames : Array(Bytes),
-    asc : Bytes,
-    sample_rate : Int32,
-    channels : Int32,
-    bitrate : Int32,
-    chunk_offset : UInt32,
-  ) : Bytes
-    be = IO::ByteFormat::BigEndian
-    total_samples = (frames.size.to_u32 * AAC::FrameDecoder::FRAME_SAMPLES.to_u32)
-    mvhd = mp4_full_box("mvhd", 0_u8, 0_u32) do |box|
-      box.write_bytes(0_u32, be) # creation
-      box.write_bytes(0_u32, be) # modification
-      box.write_bytes(sample_rate.to_u32, be)
-      box.write_bytes(total_samples, be)
-      box.write_bytes(0x0001_0000_u32, be) # rate 1.0
-      box.write_bytes(0x0100_u16, be)      # volume 1.0
-      box.write(Bytes.new(10, 0_u8))
-      # Identity matrix
-      [0x0001_0000_u32, 0_u32, 0_u32, 0_u32, 0x0001_0000_u32, 0_u32, 0_u32, 0_u32, 0x4000_0000_u32].each { |val| box.write_bytes(val, be) }
-      box.write(Bytes.new(24, 0_u8))
-      box.write_bytes(2_u32, be) # next_track_id
-    end
-
-    tkhd = mp4_full_box("tkhd", 0_u8, 3_u32) do |box|
-      box.write_bytes(0_u32, be)
-      box.write_bytes(0_u32, be)
-      box.write_bytes(1_u32, be) # track_id
-      box.write_bytes(0_u32, be)
-      box.write_bytes(total_samples, be)
-      box.write(Bytes.new(12, 0_u8))
-      box.write_bytes(0x0100_u16, be) # audio volume
-      box.write_bytes(0_u16, be)
-      [0x0001_0000_u32, 0_u32, 0_u32, 0_u32, 0x0001_0000_u32, 0_u32, 0_u32, 0_u32, 0x4000_0000_u32].each { |val| box.write_bytes(val, be) }
-      box.write_bytes(0_u32, be)
-      box.write_bytes(0_u32, be)
-    end
-
-    mdhd = mp4_full_box("mdhd", 0_u8, 0_u32) do |box|
-      box.write_bytes(0_u32, be)
-      box.write_bytes(0_u32, be)
-      box.write_bytes(sample_rate.to_u32, be)
-      box.write_bytes(total_samples, be)
-      box.write_bytes(0x55C4_u16, be) # und
-      box.write_bytes(0_u16, be)
-    end
-
-    hdlr = mp4_full_box("hdlr", 0_u8, 0_u32) do |box|
-      box.write_bytes(0_u32, be)
-      box.write("soun".to_slice)
-      box.write(Bytes.new(12, 0_u8))
-      box.write("SoundHandler\0".to_slice)
-    end
-
-    stbl = build_m4a_stbl(frames, asc, sample_rate, channels, bitrate, chunk_offset)
-    smhd = mp4_full_box("smhd", 0_u8, 0_u32) { |box| box.write(Bytes.new(4, 0_u8)) }
-    dref = mp4_full_box("dref", 0_u8, 0_u32) do |box|
-      box.write_bytes(1_u32, be)
-      box.write(mp4_full_box("url ", 0_u8, 1_u32) { })
-    end
-    dinf = mp4_box("dinf", &.write(dref))
-    minf = mp4_box("minf") do |box|
-      box.write(smhd)
-      box.write(dinf)
-      box.write(stbl)
-    end
-    mdia = mp4_box("mdia") do |box|
-      box.write(mdhd)
-      box.write(hdlr)
-      box.write(minf)
-    end
-    trak = mp4_box("trak") do |box|
-      box.write(tkhd)
-      box.write(mdia)
-    end
-    mp4_box("moov") do |box|
-      box.write(mvhd)
-      box.write(trak)
-    end
-  end
-
-  private def self.build_m4a_stbl(
-    frames : Array(Bytes),
-    asc : Bytes,
-    sample_rate : Int32,
-    channels : Int32,
-    bitrate : Int32,
-    chunk_offset : UInt32,
-  ) : Bytes
-    be = IO::ByteFormat::BigEndian
-    esds = build_esds_box(asc, bitrate)
-    mp4a = mp4_box("mp4a") do |box|
-      box.write(Bytes.new(6, 0_u8))
-      box.write_bytes(1_u16, be) # data_reference_index
-      box.write(Bytes.new(8, 0_u8))
-      box.write_bytes(channels.to_u16, be)
-      box.write_bytes(16_u16, be)
-      box.write_bytes(0_u32, be)
-      box.write_bytes((sample_rate.to_u32 << 16), be)
-      box.write(esds)
-    end
-    stsd = mp4_full_box("stsd", 0_u8, 0_u32) do |box|
-      box.write_bytes(1_u32, be)
-      box.write(mp4a)
-    end
-    stts = mp4_full_box("stts", 0_u8, 0_u32) do |box|
-      box.write_bytes(1_u32, be)
-      box.write_bytes(frames.size.to_u32, be)
-      box.write_bytes(AAC::FrameDecoder::FRAME_SAMPLES.to_u32, be)
-    end
-    stsc = mp4_full_box("stsc", 0_u8, 0_u32) do |box|
-      box.write_bytes(1_u32, be)
-      box.write_bytes(1_u32, be)
-      box.write_bytes(frames.size.to_u32, be)
-      box.write_bytes(1_u32, be)
-    end
-    stsz = mp4_full_box("stsz", 0_u8, 0_u32) do |box|
-      box.write_bytes(0_u32, be)
-      box.write_bytes(frames.size.to_u32, be)
-      frames.each { |frame| box.write_bytes(frame.size.to_u32, be) }
-    end
-    stco = mp4_full_box("stco", 0_u8, 0_u32) do |box|
-      box.write_bytes(1_u32, be)
-      box.write_bytes(chunk_offset, be)
-    end
-    mp4_box("stbl") do |box|
-      box.write(stsd)
-      box.write(stts)
-      box.write(stsc)
-      box.write(stsz)
-      box.write(stco)
-    end
-  end
-
-  private def self.build_esds_box(asc : Bytes, bitrate : Int32) : Bytes
-    be = IO::ByteFormat::BigEndian
-    dsi = mp4_descriptor(0x05_u8, &.write(asc))
-    dcd = mp4_descriptor(0x04_u8) do |desc|
-      desc.write_byte(0x40_u8) # MPEG-4 Audio
-      desc.write_byte(0x15_u8) # Audio stream
-      desc.write(Bytes[0_u8, 0_u8, 0_u8])
-      desc.write_bytes(bitrate.to_u32, be)
-      desc.write_bytes(bitrate.to_u32, be)
-      desc.write(dsi)
-    end
-    sl = mp4_descriptor(0x06_u8, &.write_byte(0x02_u8))
-    es = mp4_descriptor(0x03_u8) do |desc|
-      desc.write_bytes(1_u16, be)
-      desc.write_byte(0_u8)
-      desc.write(dcd)
-      desc.write(sl)
-    end
-    mp4_full_box("esds", 0_u8, 0_u32, &.write(es))
-  end
-
-  private def self.mp4_descriptor(tag : UInt8, & : IO::Memory ->) : Bytes
-    body = IO::Memory.new
-    yield body
-    payload = body.to_slice
-    out_io = IO::Memory.new
-    out_io.write_byte(tag)
-    out_io.write_byte(payload.size.to_u8)
-    out_io.write(payload)
-    out_io.to_slice
-  end
-
-  private def self.mp4_box(fourcc : String, & : IO::Memory ->) : Bytes
-    body = IO::Memory.new
-    yield body
-    payload = body.to_slice
-    out_io = IO::Memory.new
-    out_io.write_bytes((payload.size + 8).to_u32, IO::ByteFormat::BigEndian)
-    out_io.write(fourcc.to_slice)
-    out_io.write(payload)
-    out_io.to_slice
-  end
-
-  private def self.mp4_full_box(fourcc : String, version : UInt8, flags : UInt32, & : IO::Memory ->) : Bytes
-    mp4_box(fourcc) do |box|
-      box.write_bytes(((version.to_u32 << 24) | (flags & 0x00FF_FFFF_u32)), IO::ByteFormat::BigEndian)
-      yield box
-    end
+    config = MP4::AudioTrackConfig.new(sample_rate, channels, enc.audio_specific_config, bitrate.to_u32)
+    MP4.write_audio(io, frames, config)
   end
 end

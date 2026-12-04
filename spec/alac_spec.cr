@@ -31,7 +31,7 @@ private class ALACPipe < IO
   end
 end
 
-describe Kino::Audio::ALACDecoder do
+describe Kino::ALAC::Decoder do
   ["noise", "silence"].each do |name|
     it "decodes #{name} over short non-seekable reads" do
       base = "#{__DIR__}/fixtures/alac/#{name}"
@@ -45,13 +45,13 @@ describe Kino::Audio::ALACDecoder do
   end
 
   it "rejects invalid configuration and truncated packets with an audio error" do
-    expect_raises(Kino::Audio::Error) { Kino::Audio::ALACDecoder.new(Bytes.empty) }
+    expect_raises(Kino::ALAC::Error) { Kino::ALAC::Decoder.new(Bytes.empty) }
     File.open("#{__DIR__}/fixtures/alac/2-24.m4a") do |io|
       reader = Kino::MP4::Reader.new(io)
       track = (reader.first_audio_track || raise "missing test track")
-      decoder = Kino::Audio::ALACDecoder.new(track.codec_config)
+      decoder = Kino::ALAC::Decoder.new(track.codec_config)
       sample = (reader.read_sample(track.id) || raise "missing test packet")
-      expect_raises(Kino::Audio::Error, "Truncated ALAC") { decoder.decode(sample.data[0, 10]) }
+      expect_raises(Kino::ALAC::Error, "Truncated ALAC") { decoder.decode(sample.data[0, 10]) }
     end
   end
 
