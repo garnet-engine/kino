@@ -7,6 +7,9 @@ authors:
   - Stephen Belanger <admin@stephenbelanger.com>
 
 dependencies:
+  kino-hw:
+    github: garnet-engine/kino-hw
+    branch: main
   kino-h264:
     github: garnet-engine/kino-h264
     branch: main
