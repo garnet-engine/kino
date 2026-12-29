@@ -73,4 +73,4 @@ end
 ```
 
 ALAC implementation, licensing, and packet API documentation live in the
-[kino-alac](https://github.com/garnet-engine/kino-alac) shard.
+[kino-alac](https://github.com/kino-cr/kino-alac) shard.
