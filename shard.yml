@@ -8,41 +8,41 @@ authors:
 
 dependencies:
   kino-alac:
-    github: garnet-engine/kino-alac
+    github: kino-cr/kino-alac
     branch: main
   kino-pcm:
-    github: garnet-engine/kino-pcm
+    github: kino-cr/kino-pcm
     branch: main
   kino-hw:
-    github: garnet-engine/kino-hw
+    github: kino-cr/kino-hw
     branch: main
   kino-h264:
-    github: garnet-engine/kino-h264
+    github: kino-cr/kino-h264
     branch: main
   kino-aac:
-    github: garnet-engine/kino-aac
+    github: kino-cr/kino-aac
     branch: main
   kino-mp4:
-    github: garnet-engine/kino-mp4
+    github: kino-cr/kino-mp4
     branch: main
   kino-wav:
-    github: garnet-engine/kino-wav
+    github: kino-cr/kino-wav
     branch: main
   kino-aiff:
-    github: garnet-engine/kino-aiff
+    github: kino-cr/kino-aiff
     branch: main
   kino-flac:
-    github: garnet-engine/kino-flac
+    github: kino-cr/kino-flac
     branch: main
   kino-mp3:
-    github: garnet-engine/kino-mp3
+    github: kino-cr/kino-mp3
     branch: main
   kino-ogg:
-    github: garnet-engine/kino-ogg
+    github: kino-cr/kino-ogg
     branch: main
   kino-vorbis:
-    github: garnet-engine/kino-vorbis
+    github: kino-cr/kino-vorbis
     branch: main
   kino-opus:
-    github: garnet-engine/kino-opus
+    github: kino-cr/kino-opus
     branch: main
