@@ -109,12 +109,12 @@ module Kino::Audio
     @ch_cursor : Int32 = 0
 
     # Linear resampler state (only active when @source_sample_rate != @sample_rate)
-    @resamp_phase : Float64 = 0.0
-    @resamp_ratio : Float64 = 1.0
+    # Fractional source position in units of 1 / output sample rate.
+    # Integer increments make every seek agree with continuous playback.
+    @resamp_phase = 0_i64
     @prev_frame : Slice(Float32)
     @curr_frame : Slice(Float32)
     @have_prev : Bool = false
-    @have_curr : Bool = false
     @src_eof : Bool = false
 
     def initialize(io : IO, *, sample_rate : Int32? = nil, @channels : Int32 = 2, format : Format? = nil)
@@ -129,7 +129,6 @@ module Kino::Audio
       @source_sample_rate = @codec.sample_rate
       @source_channels = @codec.channels
       @sample_rate = sample_rate || @source_sample_rate
-      @resamp_ratio = @source_sample_rate.to_f64 / @sample_rate.to_f64
 
       @src_chunk = Slice(Float32).new(2048 * @source_channels)
       @ch_buf = Slice(Float32).new(2048 * @channels)
@@ -140,7 +139,8 @@ module Kino::Audio
     # Seeks to zero-based output PCM frame *frame* (requires a seekable `IO`).
     def seek(frame : Int64) : Nil
       raise ArgumentError.new("Seek frame must be non-negative") if frame < 0
-      src_frame = (@source_sample_rate == @sample_rate) ? frame : (frame.to_f64 * @resamp_ratio).round.to_i64
+      position = frame.to_i128 * @source_sample_rate
+      src_frame = (position // @sample_rate).to_i64
       begin
         @codec.seek(src_frame)
       rescue ex : CodecError
@@ -148,9 +148,8 @@ module Kino::Audio
       end
       @ch_frames = 0
       @ch_cursor = 0
-      @resamp_phase = 0.0
+      @resamp_phase = (position % @sample_rate).to_i64
       @have_prev = false
-      @have_curr = false
       @src_eof = false
       @current_frame = frame
     end
@@ -230,40 +229,33 @@ module Kino::Audio
     end
 
     private def read_resampled(buffer : Slice(Float32), requested : Int32) : Int32
-      return 0 if @src_eof
       unless @have_prev
         return 0 unless next_source_frame(@prev_frame)
         @have_prev = true
-      end
-      unless @have_curr
-        if next_source_frame(@curr_frame)
-          @have_curr = true
-        else
-          @curr_frame.copy_from(@prev_frame)
-          @src_eof = true
-        end
+        @src_eof = !next_source_frame(@curr_frame)
+        @curr_frame.copy_from(@prev_frame) if @src_eof
       end
 
       written = 0
       while written < requested
-        while @resamp_phase >= 1.0
-          @resamp_phase -= 1.0
+        while @resamp_phase >= @sample_rate
+          # The final sample still occupies one source-frame interval.
+          # Keep it as both endpoints until that interval is exhausted.
           return written if @src_eof
+          @resamp_phase -= @sample_rate
           @prev_frame.copy_from(@curr_frame)
-          unless next_source_frame(@curr_frame)
-            @src_eof = true
-            return written
-          end
+          @src_eof = !next_source_frame(@curr_frame)
+          @curr_frame.copy_from(@prev_frame) if @src_eof
         end
 
-        frac = @resamp_phase.to_f32
+        frac = (@resamp_phase / @sample_rate).to_f32
         inv_frac = 1.0_f32 - frac
         off = written * @channels
         @channels.times do |channel|
           buffer[off + channel] = (@prev_frame[channel] * inv_frac + @curr_frame[channel] * frac).clamp(-1.0_f32, 1.0_f32)
         end
         written += 1
-        @resamp_phase += @resamp_ratio
+        @resamp_phase += @source_sample_rate
       end
       written
     end

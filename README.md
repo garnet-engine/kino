@@ -42,6 +42,13 @@ coordination, and recording. Codec algorithms and container serialization live
 in their individual shards.
 
 
+## Audio resampling
+
+`Kino::Audio::Decoder#seek` takes an output frame index. When resampling,
+it restores the fractional position between source samples. The last sample
+is held for its full source frame interval, even across block boundaries.
+For a source of N frames the output length is ceil(N × output rate / input rate).
+
 ## Apple Lossless (ALAC)
 
 M4A/MP4 audio tracks with the `alac` sample entry decode automatically through
