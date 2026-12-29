@@ -258,7 +258,7 @@ module Kino::Subtitle
       full_frame : Bool = false,
     ) : Texture?
       active = cues_at(time)
-      return nil if active.empty?
+      return if active.empty?
 
       r = renderer || Renderer.new
       r.render(
@@ -276,7 +276,7 @@ module Kino::Subtitle
   # Detects the subtitle format of standalone subtitle bytes or container-embedded
   # subtitle tracks (`.mkv`/`.webm`, `.mp4`/`.mov`).
   def self.detect(bytes : Bytes) : Format?
-    return nil if bytes.empty?
+    return if bytes.empty?
 
     return Format::PGS if Kino::PGS.detect?(bytes)
     return Format::WebVTT if Kino::WebVTT.detect?(bytes)
@@ -574,14 +574,13 @@ module Kino::Subtitle
   private def self.detect_mkv_format(bytes : Bytes) : Format?
     reader = Kino::MKV::Reader.new(IO::Memory.new(bytes, writable: false))
     track = reader.first_subtitle_track
-    return nil unless track
+    return unless track
 
     case track.codec_id
     when "S_TEXT/UTF8", "S_TEXT/ASCII" then Format::SRT
     when "S_TEXT/ASS", "S_TEXT/SSA"    then Format::ASS
     when "S_TEXT/WEBVTT"               then Format::WebVTT
     when "S_HDMV/PGS"                  then Format::PGS
-    else                                    nil
     end
   rescue
     nil
@@ -590,12 +589,11 @@ module Kino::Subtitle
   private def self.detect_mp4_format(bytes : Bytes) : Format?
     reader = Kino::MP4::Reader.new(IO::Memory.new(bytes, writable: false))
     track = reader.first_subtitle_track
-    return nil unless track
+    return unless track
 
     case track.codec
     when "tx3g", "text" then Format::TX3G
     when "wvtt"         then Format::WebVTT
-    else                     nil
     end
   rescue
     nil

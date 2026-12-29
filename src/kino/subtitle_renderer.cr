@@ -180,7 +180,7 @@ module Kino::Subtitle
       play_res_y : Int32? = nil,
       full_frame : Bool = false,
     ) : Texture?
-      return nil if cues.empty? || width <= 0 || height <= 0
+      return if cues.empty? || width <= 0 || height <= 0
 
       # Stable sort by layer
       ordered = cues.each_with_index.to_a.sort_by! { |pair| {pair[0].layer, pair[1]} }.map(&.[0])
@@ -407,7 +407,7 @@ module Kino::Subtitle
         end
       end
 
-      return nil if max_x < min_x || max_y < min_y
+      return if max_x < min_x || max_y < min_y
 
       crop_w = max_x - min_x + 1
       crop_h = max_y - min_y + 1

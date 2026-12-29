@@ -150,14 +150,14 @@ describe Kino::Subtitle do
   describe "standalone format detection and decoding" do
     it "detects and decodes SRT with inline formatting" do
       srt = <<-SRT
-      1
-      00:00:01,000 --> 00:00:03,500
-      <b>Hello</b> <font color="#FF0000">World</font>
+        1
+        00:00:01,000 --> 00:00:03,500
+        <b>Hello</b> <font color="#FF0000">World</font>
 
-      2
-      00:00:04,000 --> 00:00:06,000
-      <i>Second line</i>
-      SRT
+        2
+        00:00:04,000 --> 00:00:06,000
+        <i>Second line</i>
+        SRT
 
       Kino::Subtitle.detect(srt.to_slice).should eq(Kino::Subtitle::Format::SRT)
       track = Kino::Subtitle.decode(srt)
@@ -178,11 +178,11 @@ describe Kino::Subtitle do
 
     it "detects and decodes WebVTT" do
       vtt = <<-VTT
-      WEBVTT
+        WEBVTT
 
-      00:00:01.000 --> 00:00:04.000 align:center line:0%
-      <b>Top</b> caption
-      VTT
+        00:00:01.000 --> 00:00:04.000 align:center line:0%
+        <b>Top</b> caption
+        VTT
 
       Kino::Subtitle.detect(vtt.to_slice).should eq(Kino::Subtitle::Format::WebVTT)
       track = Kino::Subtitle.decode(vtt)
@@ -193,21 +193,21 @@ describe Kino::Subtitle do
     end
 
     it "detects and decodes ASS with styles, colors, \\pos, \\an, and \\fad" do
-      ass = <<-ASS
-      [Script Info]
-      ScriptType: v4.00+
-      PlayResX: 1280
-      PlayResY: 720
+      ass = <<-'ASS'
+        [Script Info]
+        ScriptType: v4.00+
+        PlayResX: 1280
+        PlayResY: 720
 
-      [V4+ Styles]
-      Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-      Style: Default,Helvetica,36,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,1,2,20,20,20,1
+        [V4+ Styles]
+        Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+        Style: Default,Helvetica,36,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,1,2,20,20,20,1
 
-      [Events]
-      Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
-      Dialogue: 1,0:00:01.00,0:00:04.00,Default,,0,0,0,,{\\an8\\fad(500,500)\\c&H0000FF&}Top Red
-      Dialogue: 0,0:00:01.00,0:00:04.00,Default,,0,0,0,,{\\pos(640,360)}Centered
-      ASS
+        [Events]
+        Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+        Dialogue: 1,0:00:01.00,0:00:04.00,Default,,0,0,0,,{\an8\fad(500,500)\c&H0000FF&}Top Red
+        Dialogue: 0,0:00:01.00,0:00:04.00,Default,,0,0,0,,{\pos(640,360)}Centered
+        ASS
 
       Kino::Subtitle.detect(ass.to_slice).should eq(Kino::Subtitle::Format::ASS)
       track = Kino::Subtitle.decode(ass)
@@ -278,15 +278,15 @@ describe Kino::Subtitle do
 
     it "decodes MKV-embedded ASS (S_TEXT/ASS) via from_mkv" do
       ass_header = <<-ASS
-      [Script Info]
-      ScriptType: v4.00+
-      PlayResX: 1920
-      PlayResY: 1080
+        [Script Info]
+        ScriptType: v4.00+
+        PlayResX: 1920
+        PlayResY: 1080
 
-      [V4+ Styles]
-      Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-      Style: Default,Arial,48,&H0000FFFF,&H000000FF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,2,2,2,40,40,40,1
-      ASS
+        [V4+ Styles]
+        Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+        Style: Default,Arial,48,&H0000FFFF,&H000000FF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,2,2,2,40,40,40,1
+        ASS
 
       io = IO::Memory.new
       writer = Kino::MKV::Writer.new(io)
