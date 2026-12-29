@@ -9,6 +9,7 @@ module Kino::Audio
       FLAC
       Opus
       MP3
+      AC3
       RawPCM
     end
 
@@ -71,7 +72,7 @@ module Kino::Audio
     getter channels : Int32
     getter current_frame : Int64 = 0_i64
 
-    alias SubDecoder = FLAC::Decoder | Opus::Decoder | MP3::Decoder
+    alias SubDecoder = FLAC::Decoder | Opus::Decoder | MP3::Decoder | AC3::Decoder
 
     @reader : MP4::Reader
     @track : MP4::TrackInfo
@@ -85,10 +86,11 @@ module Kino::Audio
     @alac_seek_frame : Int64? = nil
     @skip_frames : Int64 = 0_i64
 
-    def initialize(io : IO)
+    def initialize(io : IO, *, track_index : Int32 = 0)
       @reader = MP4::Reader.new(io)
-      track = @reader.first_audio_track
-      raise Error.new("MP4 stream contains no audio track") unless track
+      tracks = @reader.audio_tracks
+      track = tracks[track_index]?
+      raise Error.new("MP4 stream contains no audio track at index #{track_index}") unless track
       @track = track
       @sample_rate = track.sample_rate
       @channels = track.channels
@@ -114,7 +116,7 @@ module Kino::Audio
       case @mode
       when Mode::AAC
         @aac.try(&.reset)
-      when Mode::FLAC, Mode::Opus, Mode::MP3
+      when Mode::FLAC, Mode::Opus, Mode::MP3, Mode::AC3
         setup_codec!
       end
     end
@@ -161,6 +163,8 @@ module Kino::Audio
         end
       when ".mp3"
         Mode::MP3
+      when "ac-3"
+        Mode::AC3
       when "alac"
         Mode::ALAC
       when "fLaC"
@@ -194,6 +198,12 @@ module Kino::Audio
       when Mode::MP3
         stream = PacketStreamIO.new(@reader, @track.id, Bytes.empty)
         dec = MP3::Decoder.new(stream)
+        @sub_decoder = dec
+        @sample_rate = dec.sample_rate
+        @channels = dec.channels
+      when Mode::AC3
+        stream = PacketStreamIO.new(@reader, @track.id, Bytes.empty)
+        dec = AC3::Decoder.new(stream, downmix_stereo: true)
         @sub_decoder = dec
         @sample_rate = dec.sample_rate
         @channels = dec.channels
@@ -334,17 +344,26 @@ module Kino::Audio
       end
     end
 
-    private def decode_raw_pcm(data : Bytes) : Bool
+    private def raw_pcm_bytes_per_sample : Int32
       bps = @track.bits_per_sample > 0 ? @track.bits_per_sample : 16
-      bytes_per_sample = case @track.codec
-                         when "ulaw", "alaw", "raw " then 1
-                         when "fl32"                 then 4
-                         when "fl64"                 then 8
-                         else                             Math.max(1, bps // 8)
-                         end
+      case @track.codec
+      when "ulaw", "alaw", "raw " then 1
+      when "fl32"                 then 4
+      when "fl64"                 then 8
+      else                             Math.max(1, bps // 8)
+      end
+    end
+
+    private def decode_raw_pcm(data : Bytes) : Bool
+      bytes_per_sample = raw_pcm_bytes_per_sample
       frame_bytes = @channels * bytes_per_sample
       frames = data.size // frame_bytes
       return false if frames <= 0
+
+      big_endian = @track.codec.in?("twos", "fl32", "fl64") || (@track.codec == "lpcm" && (@track.pcm_flags & 2) != 0)
+      is_float = @track.codec.in?("fl32", "fl64") || (@track.codec == "lpcm" && (@track.pcm_flags & 1) != 0)
+      unsigned = @track.codec == "raw "
+      companding = @track.codec.in?("ulaw", "alaw") ? @track.codec : nil
 
       need = frames * @channels
       @pcm_buf = Slice(Float32).new(need) if @pcm_buf.size < need
@@ -352,11 +371,10 @@ module Kino::Audio
       frames.times do |frame_idx|
         base = frame_idx * frame_bytes
         @channels.times do |channel|
-          @pcm_buf[out_idx] = ::Kino::PCM.decode_sample(data, base + channel * bytes_per_sample, bytes_per_sample,
-            big_endian: @track.codec.in?("twos", "fl32", "fl64") || (@track.codec == "lpcm" && (@track.pcm_flags & 2) != 0),
-            float: @track.codec.in?("fl32", "fl64") || (@track.codec == "lpcm" && (@track.pcm_flags & 1) != 0),
-            unsigned: @track.codec == "raw ",
-            companding: @track.codec.in?("ulaw", "alaw") ? @track.codec : nil)
+          @pcm_buf[out_idx] = ::Kino::PCM.decode_sample(
+            data, base + channel * bytes_per_sample, bytes_per_sample,
+            big_endian: big_endian, float: is_float, unsigned: unsigned, companding: companding,
+          )
           out_idx += 1
         end
       end

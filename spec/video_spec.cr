@@ -108,4 +108,187 @@ describe Kino::Video do
       mp4_file.delete
     end
   end
+
+  it "auto-detects and decodes H.264 in MKV, MPEG-TS (Annex-B), and QuickTime MOV over seekable and streaming IOs" do
+    width = 64
+    height = 48
+    fps = 15
+    enc = Kino::H264::Encoder.new(width, height, fps: fps, gop_size: 4)
+    rgb = Bytes.new(width * height * 3)
+    encoded_frames = Array(Kino::H264::EncodedFrame).new(6) do |frame_idx|
+      height.times do |row|
+        width.times do |col|
+          off = (row * width + col) * 3
+          rgb[off] = ((col * 4 + frame_idx * 25) & 0xFF).to_u8
+          rgb[off + 1] = ((row * 5) & 0xFF).to_u8
+          rgb[off + 2] = 140_u8
+        end
+      end
+      enc.encode_rgb(rgb, width, height)
+    end
+
+    # Build avcC config record from SPS/PPS
+    avcc_io = IO::Memory.new
+    be = IO::ByteFormat::BigEndian
+    avcc_io.write_byte(1_u8)
+    avcc_io.write_byte(enc.sps[1])
+    avcc_io.write_byte(enc.sps[2])
+    avcc_io.write_byte(enc.sps[3])
+    avcc_io.write_byte(0xFF_u8)
+    avcc_io.write_byte(0xE1_u8)
+    avcc_io.write_bytes(enc.sps.size.to_u16, be)
+    avcc_io.write(enc.sps)
+    avcc_io.write_byte(1_u8)
+    avcc_io.write_bytes(enc.pps.size.to_u16, be)
+    avcc_io.write(enc.pps)
+    avcc = avcc_io.to_slice
+
+    # 1. MKV (V_MPEG4/ISO/AVC)
+    mkv_io = IO::Memory.new
+    mkv_writer = Kino::MKV::Writer.new(mkv_io, doc_type: "matroska")
+    frame_ns = (1_000_000_000_i64 // fps)
+    vtrack = mkv_writer.add_video_track(
+      codec_id: "V_MPEG4/ISO/AVC",
+      width: width,
+      height: height,
+      codec_private: avcc,
+      default_duration: frame_ns.to_u64,
+    )
+    encoded_frames.each_with_index do |ef, idx|
+      avcc_sample = Bytes.new(4 + ef.nal.size)
+      be.encode(ef.nal.size.to_u32, avcc_sample[0, 4])
+      avcc_sample[4, ef.nal.size].copy_from(ef.nal)
+      mkv_writer.write_packet(vtrack, avcc_sample, pts_ns: idx.to_i64 * frame_ns, keyframe: ef.keyframe, duration_ns: frame_ns)
+    end
+    mkv_writer.finish
+    mkv_bytes = mkv_io.to_slice
+
+    [false, true].each do |use_hw|
+      dec = Kino::Video::Decoder.new(IO::Memory.new(mkv_bytes, writable: false), hardware: use_hw)
+      begin
+        dec.codec.should eq("V_MPEG4/ISO/AVC")
+        dec.width.should eq(width)
+        dec.height.should eq(height)
+        frames = [] of Kino::Video::Frame
+        dec.each_frame { |f| frames << f }
+        frames.size.should eq(6)
+        frames.first.to_rgba.size.should eq(width * height * 4)
+        dec.seek(0.2).should be_true
+        dec.read_frame.should_not be_nil
+      ensure
+        dec.close
+      end
+    end
+    Kino::Video.decode(NonSeekableVideoIO.new(IO::Memory.new(mkv_bytes, writable: false)), hardware: false).size.should eq(6)
+
+    # 2. MPEG-TS (H.264 Annex-B)
+    ts_io = IO::Memory.new
+    ts_writer = Kino::TS::Writer.new(ts_io)
+    vpid = ts_writer.add_track(Kino::TS::StreamType::H264)
+    start_code = Bytes[0, 0, 0, 1]
+    pts_step = (Kino::TS::CLOCK_RATE // fps)
+    encoded_frames.each_with_index do |ef, idx|
+      au = IO::Memory.new
+      if ef.keyframe
+        au.write(start_code)
+        au.write(enc.sps)
+        au.write(start_code)
+        au.write(enc.pps)
+      end
+      au.write(start_code)
+      au.write(ef.nal)
+      ts_writer.write_packet(vpid, au.to_slice, pts: idx.to_i64 * pts_step, keyframe: ef.keyframe)
+    end
+    ts_bytes = ts_io.to_slice
+
+    [false, true].each do |use_hw|
+      dec = Kino::Video::Decoder.new(IO::Memory.new(ts_bytes, writable: false), hardware: use_hw)
+      begin
+        dec.codec.should eq("h264")
+        frames = [] of Kino::Video::Frame
+        dec.each_frame { |f| frames << f }
+        frames.size.should eq(6)
+        dec.width.should eq(width)
+        dec.height.should eq(height)
+        frames.first.to_rgba.size.should eq(width * height * 4)
+      ensure
+        dec.close
+      end
+    end
+    Kino::Video.decode(NonSeekableVideoIO.new(IO::Memory.new(ts_bytes, writable: false)), hardware: false).size.should eq(6)
+
+    # 3. QuickTime MOV (avc1)
+    mov_io = IO::Memory.new
+    vcfg = Kino::MOV::VideoTrackConfig.new(width, height, fps.to_u32, enc.sps, enc.pps)
+    mov_writer = Kino::MOV::Writer.new(mov_io, video_config: vcfg)
+    encoded_frames.each do |ef|
+      avcc_sample = Bytes.new(4 + ef.nal.size)
+      be.encode(ef.nal.size.to_u32, avcc_sample[0, 4])
+      avcc_sample[4, ef.nal.size].copy_from(ef.nal)
+      mov_writer.write_video_sample(avcc_sample, 1_u32, keyframe: ef.keyframe)
+    end
+    mov_writer.finish
+    mov_bytes = mov_io.to_slice
+
+    mov_frames = Kino::Video.decode(mov_bytes, hardware: false)
+    mov_frames.size.should eq(6)
+    mov_frames.first.width.should eq(width)
+    mov_frames.first.height.should eq(height)
+  end
+
+  it "decodes ffmpeg-generated HEVC (MP4/MKV/TS), VP9 (WebM/MP4), AV1 (MKV/MP4), and MOV streams when HW is supported" do
+    ffmpeg = Process.find_executable("ffmpeg")
+    next unless ffmpeg
+
+    cases = [] of Tuple(String, Array(String), String)
+    if Kino::HW.decode_supported?("hvc1")
+      cases << {".mp4", ["-c:v", "libx265", "-tag:v", "hvc1", "-pix_fmt", "yuv420p", "-movflags", "+faststart"], "hvc1"}
+      cases << {".mkv", ["-c:v", "libx265", "-pix_fmt", "yuv420p"], "V_MPEGH/ISO/HEVC"}
+      cases << {".ts", ["-c:v", "libx265", "-pix_fmt", "yuv420p", "-f", "mpegts"], "hevc"}
+    end
+    if Kino::HW.decode_supported?("vp09")
+      cases << {".webm", ["-c:v", "libvpx-vp9", "-pix_fmt", "yuv420p", "-deadline", "realtime", "-cpu-used", "8"], "V_VP9"}
+      cases << {".mp4", ["-c:v", "libvpx-vp9", "-pix_fmt", "yuv420p", "-deadline", "realtime", "-cpu-used", "8", "-movflags", "+faststart"], "vp09"}
+    end
+    if Kino::HW.decode_supported?("av01")
+      cases << {".mkv", ["-c:v", "libsvtav1", "-pix_fmt", "yuv420p", "-preset", "12"], "V_AV1"}
+      cases << {".mp4", ["-c:v", "libsvtav1", "-pix_fmt", "yuv420p", "-preset", "12", "-movflags", "+faststart"], "av01"}
+    end
+    cases << {".mov", ["-c:v", "libx264", "-profile:v", "baseline", "-pix_fmt", "yuv420p", "-movflags", "+faststart"], "avc1"}
+
+    cases.each do |ext, codec_args, expected_codec|
+      out_file = File.tempfile("kino-vid-ff", ext)
+      begin
+        status = Process.run(
+          ffmpeg,
+          [
+            "-y", "-v", "error",
+            "-f", "lavfi", "-i", "testsrc2=size=128x96:rate=15:duration=0.4",
+            *codec_args,
+            out_file.path,
+          ],
+          output: Process::Redirect::Close,
+          error: Process::Redirect::Close,
+        )
+        next unless status.success?
+
+        File.open(out_file.path, "rb") do |io|
+          dec = Kino::Video::Decoder.new(io, hardware: true)
+          begin
+            dec.codec.should eq(expected_codec)
+            frames = [] of Kino::Video::Frame
+            dec.each_frame { |f| frames << f }
+            frames.size.should be >= 5
+            frames.first.width.should eq(128)
+            frames.first.height.should eq(96)
+            frames.first.to_rgba.size.should eq(128 * 96 * 4)
+          ensure
+            dec.close
+          end
+        end
+      ensure
+        out_file.delete
+      end
+    end
+  end
 end

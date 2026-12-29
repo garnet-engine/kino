@@ -8,10 +8,13 @@ module Kino::Audio
     CAF
     FLAC
     MP3
+    AC3
     OggVorbis
     OggOpus
     AAC
     MP4
+    MOV
+    MKV
   end
 
   # Raw interleaved `Float32` PCM audio buffer (samples in `[-1.0, 1.0]`).
@@ -85,15 +88,16 @@ module Kino::Audio
 
   # Unified streaming audio decoder operating on any Crystal `IO`.
   # Automatically detects WAV, AIFF/AIFF-C, Apple CAF, FLAC, MP3, Ogg Vorbis,
-  # Ogg Opus, ADTS AAC, and MP4/M4A streams and decodes them directly to raw
-  # interleaved `Float32` PCM at the requested target *sample_rate* and *channels*.
+  # Ogg Opus, ADTS AAC, MP4/M4A, QuickTime MOV, and Matroska/WebM (MKV/MKA/WebM)
+  # streams and decodes them directly to raw interleaved `Float32` PCM at the
+  # requested target *sample_rate* and *channels*.
   class Decoder
     alias CodecDecoder = WAV::Decoder | AIFF::Decoder | CAF::Decoder | FLAC::Decoder |
-                         MP3::Decoder | Vorbis::Decoder | Opus::Decoder |
-                         AAC::ADTSDecoder | MP4AudioDecoder
+                         MP3::Decoder | AC3::Decoder | Vorbis::Decoder | Opus::Decoder |
+                         AAC::ADTSDecoder | MP4AudioDecoder | MKVAudioDecoder
 
     alias CodecError = ALAC::Error | ::Kino::PCM::Error | WAV::Error | AIFF::Error | FLAC::Error | MP3::Error |
-                       Ogg::Error | Vorbis::Error | Opus::Error | AAC::Error | MP4::Error
+                       AC3::Error | Ogg::Error | Vorbis::Error | Opus::Error | AAC::Error | MP4::Error | MOV::Error | MKV::Error
 
     getter format : Format
     getter source_sample_rate : Int32
@@ -117,14 +121,14 @@ module Kino::Audio
     @have_prev : Bool = false
     @src_eof : Bool = false
 
-    def initialize(io : IO, *, sample_rate : Int32? = nil, @channels : Int32 = 2, format : Format? = nil)
+    def initialize(io : IO, *, sample_rate : Int32? = nil, @channels : Int32 = 2, format : Format? = nil, track_index : Int32 = 0)
       raise ArgumentError.new("Target channels must be 1 or 2, got #{@channels}") unless @channels == 1 || @channels == 2
       if sr = sample_rate
         raise ArgumentError.new("Target sample_rate must be positive") unless sr > 0
       end
 
       @format, stream = detect_stream(io, format)
-      @codec = build_codec(@format, stream)
+      @codec = build_codec(@format, stream, track_index: track_index)
 
       @source_sample_rate = @codec.sample_rate
       @source_channels = @codec.channels
@@ -196,17 +200,19 @@ module Kino::Audio
       nil
     end
 
-    private def build_codec(fmt : Format, stream : IO) : CodecDecoder
+    private def build_codec(fmt : Format, stream : IO, *, track_index : Int32 = 0) : CodecDecoder
       case fmt
       in .wav?        then WAV::Decoder.new(stream)
       in .aiff?       then AIFF::Decoder.new(stream)
       in .caf?        then CAF::Decoder.new(stream)
       in .flac?       then FLAC::Decoder.new(stream)
       in .mp3?        then MP3::Decoder.new(stream)
+      in .ac3?        then AC3::Decoder.new(stream, downmix_stereo: true)
       in .ogg_vorbis? then Vorbis::Decoder.new(stream)
       in .ogg_opus?   then Opus::Decoder.new(stream)
       in .aac?        then AAC::ADTSDecoder.new(stream)
-      in .mp4?        then MP4AudioDecoder.new(stream)
+      in .mp4?, .mov? then MP4AudioDecoder.new(stream, track_index: track_index)
+      in .mkv?        then MKVAudioDecoder.new(stream, track_index: track_index)
       end
     rescue ex : CodecError
       raise Error.new(ex.message)
@@ -311,27 +317,48 @@ module Kino::Audio
       if fmt = sniff_container_magic(header)
         return fmt
       end
-      if header.size >= 4 && String.new(header[0, 4]) == "OggS"
-        return sniff_ogg_codec(header)
-      end
-      if header.size >= 10 && String.new(header[0, 3]) == "ID3"
-        return sniff_after_id3(header, io, base_pos)
-      end
-      if header.size >= 2 && header[0] == 0xFF_u8 && (header[1] & 0xE0_u8) == 0xE0_u8
-        return sniff_mpeg_sync(header[1])
-      end
+      return sniff_ogg_codec(header) if ogg_magic?(header)
+      return sniff_after_id3(header, io, base_pos) if id3_magic?(header)
+      return Format::AC3 if ac3_sync?(header)
+      return sniff_mpeg_sync(header[1]) if mpeg_sync?(header)
       raise Error.new("Unrecognized audio stream format")
     end
 
     private def sniff_container_magic(header : Bytes) : Format?
       return if header.size < 4
+      return Format::MKV if ebml_magic?(header)
       case String.new(header[0, 4])
       when "caff" then Format::CAF
       when "fLaC" then Format::FLAC
       when "RIFF" then riff_wave?(header) ? Format::WAV : nil
       when "FORM" then form_aiff?(header) ? Format::AIFF : nil
-      else             mp4_ftyp?(header) ? Format::MP4 : nil
+      else             sniff_isobmff_magic(header)
       end
+    end
+
+    private def sniff_isobmff_magic(header : Bytes) : Format?
+      return Format::MOV if MOV.detect?(header)
+      Format::MP4 if mp4_ftyp?(header)
+    end
+
+    private def ebml_magic?(header : Bytes) : Bool
+      header[0] == 0x1A_u8 && header[1] == 0x45_u8 && header[2] == 0xDF_u8 && header[3] == 0xA3_u8
+    end
+
+    private def ogg_magic?(header : Bytes) : Bool
+      header.size >= 4 && String.new(header[0, 4]) == "OggS"
+    end
+
+    private def id3_magic?(header : Bytes) : Bool
+      header.size >= 10 && String.new(header[0, 3]) == "ID3"
+    end
+
+    private def ac3_sync?(header : Bytes) : Bool
+      header.size >= 2 && header[0] == 0x0B_u8 && header[1] == 0x77_u8
+    end
+
+    private def mpeg_sync?(header : Bytes) : Bool
+      header.size >= 2 && header[0] == 0xFF_u8 && (header[1] & 0xE0_u8) == 0xE0_u8
     end
 
     private def riff_wave?(header : Bytes) : Bool
@@ -419,7 +446,7 @@ module Kino::Audio
 
   def self.decode(bytes : Bytes, *, sample_rate : Int32? = nil, channels : Int32 = 2,
                   max_frames : Int32? = nil, format : Format? = nil) : PCM
-    decode(IO::Memory.new(bytes, writeable: false),
+    decode(IO::Memory.new(bytes, writable: false),
       sample_rate: sample_rate, channels: channels, max_frames: max_frames, format: format)
   end
 
@@ -441,6 +468,8 @@ module Kino::Audio
       FLAC.encode(io, samples, sample_rate: sample_rate, channels: channels, bits_per_sample: bits_per_sample)
     in .mp3?
       MP3.encode(io, samples, sample_rate: sample_rate, channels: channels, bitrate: bitrate)
+    in .ac3?
+      raise Error.new("AC-3 encoding is not supported")
     in .ogg_vorbis?
       Vorbis.encode(io, samples, sample_rate: sample_rate, channels: channels)
     in .ogg_opus?
@@ -449,6 +478,10 @@ module Kino::Audio
       AAC.encode_adts(io, samples, sample_rate, channels, bitrate)
     in .mp4?
       encode_m4a(io, samples, sample_rate, channels, bitrate)
+    in .mov?
+      encode_mov(io, samples, sample_rate, channels, bitrate)
+    in .mkv?
+      encode_mkv(io, samples, sample_rate, channels, bitrate)
     end
   end
 
@@ -467,5 +500,39 @@ module Kino::Audio
     frames.concat(enc.flush)
     config = MP4::AudioTrackConfig.new(sample_rate, channels, enc.audio_specific_config, bitrate.to_u32)
     MP4.write_audio(io, frames, config)
+  end
+
+  private def self.encode_mov(io : IO, samples : Slice(Float32), sample_rate : Int32, channels : Int32, bitrate : Int32) : Nil
+    enc = AAC::Encoder.new(sample_rate: sample_rate, channels: channels, bitrate: bitrate)
+    frames = enc.encode_interleaved(samples)
+    frames.concat(enc.flush)
+    config = MOV::AudioTrackConfig.new(
+      codec: MOV::AudioCodec::AAC,
+      sample_rate: sample_rate,
+      channels: channels,
+      codec_config: enc.audio_specific_config,
+      bitrate: bitrate.to_u32,
+    )
+    writer = MOV::Writer.new(io, audio_config: config)
+    frames.each { |frame| writer.write_audio_sample(frame, AAC::FrameDecoder::FRAME_SAMPLES.to_u32) }
+    writer.finish
+  end
+
+  private def self.encode_mkv(io : IO, samples : Slice(Float32), sample_rate : Int32, channels : Int32, bitrate : Int32) : Nil
+    enc = AAC::Encoder.new(sample_rate: sample_rate, channels: channels, bitrate: bitrate)
+    frames = enc.encode_interleaved(samples)
+    frames.concat(enc.flush)
+    writer = MKV::Writer.new(io, doc_type: "matroska")
+    track_num = writer.add_audio_track(
+      codec_id: "A_AAC",
+      sampling_frequency: sample_rate.to_f64,
+      channels: channels,
+      codec_private: enc.audio_specific_config,
+    )
+    frame_ns = (AAC::FrameDecoder::FRAME_SAMPLES.to_i64 * 1_000_000_000_i64) // sample_rate.to_i64
+    frames.each_with_index do |frame, idx|
+      writer.write_packet(track_num, frame, pts_ns: idx.to_i64 * frame_ns, keyframe: true, duration_ns: frame_ns)
+    end
+    writer.finish
   end
 end

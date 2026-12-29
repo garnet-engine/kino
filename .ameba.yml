@@ -22,6 +22,7 @@ Version: "1.7.0"
 Lint/NotNil:
   Excluded:
   - spec/kino_spec.cr
+  - spec/subtitle_spec.cr
 
 Lint/NotNilAfterNoBang:
   Excluded:
@@ -30,6 +31,13 @@ Lint/NotNilAfterNoBang:
 Naming/BlockParameterName:
   Excluded:
   - spec/kino_spec.cr
+  - spec/video_spec.cr
+  - spec/subtitle_spec.cr
+  - src/kino/subtitle_renderer.cr
+
+Metrics/CyclomaticComplexity:
+  Excluded:
+  - src/kino/subtitle_renderer.cr
 
 Style/RedundantNilInControlExpression:
   Excluded:
