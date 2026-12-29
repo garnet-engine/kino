@@ -88,6 +88,42 @@ describe Kino::Audio do
     end
   end
 
+  it "keeps the last sample across reads and restores fractional phase on output-frame seeks" do
+    input = Slice[0_f32, 0.5_f32, -0.5_f32]
+    wav = Kino::Audio.encode(Kino::Audio::Format::WAV, input, sample_rate: 24_000, channels: 1)
+    decoder = Kino::Audio::Decoder.new(IO::Memory.new(wav), sample_rate: 48_000, channels: 1)
+    block = Slice(Float32).new(1)
+    expected = [0.0, 0.25, 0.5, 0.0, -0.5, -0.5]
+    expected.each do |value|
+      decoder.read(block).should eq(1)
+      block[0].should be_close(value, 0.0001)
+    end
+    decoder.current_frame.should eq(6)
+    2.times { decoder.read(block).should eq(0) }
+    expected.each_with_index do |value, frame|
+      decoder.seek(frame.to_i64)
+      decoder.read(block).should eq(1)
+      block[0].should be_close(value, 0.0001)
+    end
+  end
+
+  it "matches continuous resampling for non-integral ratios at every seek position" do
+    input = Slice(Float32).new(147) { |i| (i % 7) / 8_f32 }
+    wav = Kino::Audio.encode(Kino::Audio::Format::WAV, input, sample_rate: 44_100, channels: 1)
+    {48_000 => 160, 22_050 => 74}.each do |rate, frames|
+      decoder = Kino::Audio::Decoder.new(IO::Memory.new(wav), sample_rate: rate, channels: 1)
+      output = Slice(Float32).new(200)
+      decoder.read(output).should eq(frames)
+      block = Slice(Float32).new(5)
+      frames.times do |i|
+        decoder.seek(i.to_i64)
+        count = decoder.read(block)
+        count.should eq({frames - i, 5}.min)
+        block[0, count].should eq(output[i, count])
+      end
+    end
+  end
+
   it "resamples, upmixes mono to stereo, downmixes stereo to mono, and seeks" do
     sr_in = 24_000
     frames = 4800
