@@ -7,11 +7,16 @@ on the individual shards below, rather than on `kino`.
 - `kino-alac`: ALAC packets; no shard dependencies.
 - `kino-pcm`: PCM conversion and G.711; no shard dependencies.
 - `kino-aac`: AAC packets and ADTS streams; no runtime shard dependencies.
-- `kino-mp4`: MP4/M4A demuxing and muxing; no codec dependencies.
+- `kino-mp4`: MP4/M4A demuxing and muxing (with `tx3g`/`wvtt` subtitle tracks); no codec dependencies.
+- `kino-mov`: QuickTime `.mov` demuxing and muxing; uses `kino-mp4`.
+- `kino-mkv`: Matroska (`.mkv`, `.mka`) and WebM (`.webm`) demuxing and muxing; no shard dependencies.
+- `kino-ts`: MPEG-TS (`.ts`, `.m2ts`) demuxing and muxing; no shard dependencies.
 - `kino-flac`, `kino-mp3`, `kino-wav`, `kino-aiff`: their audio formats.
   WAV and AIFF share `kino-pcm`; AIFF also includes CAF.
 - `kino-vorbis`, `kino-opus`: audio codecs using `kino-ogg`.
-- `kino-h264`: H.264 using `kino-hw` for frame interchange/hardware support.
+- `kino-h264`, `kino-hevc`, `kino-vp9`, `kino-av1`: video codecs using `kino-hw` for frame interchange/hardware support (VideoToolbox on macOS/iOS, VA-API on Linux, Media Foundation on Windows).
+- `kino-srt`, `kino-webvtt`, `kino-ass`, `kino-pgs`: standalone subtitle parsers/decoders (SubRip, WebVTT, ASS/SSA, Blu-ray PGS); no shard dependencies.
+- `Kino::Subtitle` & `Kino::Subtitle::Renderer`: unified subtitle decoding (standalone or container-embedded) and RGBA8 texture generation (CoreText/CoreGraphics on macOS/iOS + pure-Crystal software rasterizer fallback + PGS bitmap compositing).
 
 For example, an ALAC/M4A-only application declares just `kino-alac` and
 `kino-mp4` in shard.yml, then composes them directly:

@@ -43,7 +43,7 @@ private def peak_correlation(a : Slice(Float32), b : Slice(Float32), channels : 
 end
 
 describe Kino::Audio do
-  it "auto-sniffs and round-trips all 9 supported audio formats over seekable and non-seekable IOs" do
+  it "auto-sniffs and round-trips all 11 supported audio formats over seekable and non-seekable IOs" do
     sr = 48_000
     frames = 12_000
     stereo = Slice(Float32).new(frames * 2) do |idx|
@@ -63,6 +63,8 @@ describe Kino::Audio do
       Kino::Audio::Format::OggOpus,
       Kino::Audio::Format::AAC,
       Kino::Audio::Format::MP4,
+      Kino::Audio::Format::MOV,
+      Kino::Audio::Format::MKV,
     ]
 
     formats.each do |fmt|
@@ -80,11 +82,13 @@ describe Kino::Audio do
       pcm.frames.should be >= (frames - 2048)
       peak_correlation(stereo, pcm.samples, 2).should be > 0.97
 
-      # Non-seekable IO auto-sniff decode
-      ns_pcm = Kino::Audio.decode(NonSeekableIO.new(IO::Memory.new(encoded, writeable: false)))
-      ns_pcm.sample_rate.should eq(sr)
-      ns_pcm.channels.should eq(2)
-      peak_correlation(stereo, ns_pcm.samples, 2).should be > 0.97
+      # Non-seekable IO auto-sniff decode (MOV::Writer writes mdat before moov, so skip non-seekable for MOV)
+      unless fmt.mov?
+        ns_pcm = Kino::Audio.decode(NonSeekableIO.new(IO::Memory.new(encoded, false)))
+        ns_pcm.sample_rate.should eq(sr)
+        ns_pcm.channels.should eq(2)
+        peak_correlation(stereo, ns_pcm.samples, 2).should be > 0.97
+      end
     end
   end
 
@@ -195,6 +199,137 @@ describe Kino::Audio do
         ensure
           out_file.delete
         end
+      end
+    ensure
+      src_wav.delete
+    end
+  end
+
+  it "auto-sniffs and decodes QuickTime MOV PCM (sowt, twos, fl32) streams" do
+    sr = 48_000
+    frames = 4096
+    stereo = Slice(Float32).new(frames * 2) do |idx|
+      channel = idx % 2
+      frame = idx // 2
+      freq = channel == 0 ? 440.0 : 660.0
+      (Math.sin(2.0 * Math::PI * freq * frame / sr) * 0.5).to_f32
+    end
+
+    [Kino::MOV::AudioCodec::SOWT, Kino::MOV::AudioCodec::TWOS, Kino::MOV::AudioCodec::FL32].each do |codec|
+      mov_io = IO::Memory.new
+      cfg = Kino::MOV::AudioTrackConfig.new(codec: codec, sample_rate: sr, channels: 2)
+      writer = Kino::MOV::Writer.new(mov_io, audio_config: cfg)
+
+      bps = codec.default_bits_per_sample // 8
+      raw = Bytes.new(stereo.size * bps)
+      lit_end = IO::ByteFormat::LittleEndian
+      big_end = IO::ByteFormat::BigEndian
+      stereo.each_with_index do |sample, i|
+        case codec
+        when Kino::MOV::AudioCodec::SOWT
+          lit_end.encode((sample * 32767.0_f32).round.to_i16, raw[i * 2, 2])
+        when Kino::MOV::AudioCodec::TWOS
+          big_end.encode((sample * 32767.0_f32).round.to_i16, raw[i * 2, 2])
+        when Kino::MOV::AudioCodec::FL32
+          big_end.encode(sample, raw[i * 4, 4])
+        end
+      end
+      writer.write_audio_sample(raw, frames.to_u32)
+      writer.finish
+      mov_bytes = mov_io.to_slice
+
+      dec = Kino::Audio::Decoder.new(IO::Memory.new(mov_bytes, false))
+      dec.format.should eq(Kino::Audio::Format::MOV)
+      pcm = Kino::Audio.decode(mov_bytes)
+      pcm.sample_rate.should eq(sr)
+      pcm.channels.should eq(2)
+      pcm.frames.should eq(frames)
+      peak_correlation(stereo, pcm.samples, 2, max_lag: 16).should be > 0.999
+    end
+  end
+
+  it "auto-sniffs and decodes real ffmpeg-generated MKV/WebM (Opus, Vorbis, AAC, FLAC, MP3) and MOV audio streams" do
+    ffmpeg = Process.find_executable("ffmpeg")
+    next unless ffmpeg
+
+    sr = 48_000
+    frames = 14_400
+    stereo = Slice(Float32).new(frames * 2) do |idx|
+      channel = idx % 2
+      frame = idx // 2
+      freq = channel == 0 ? 330.0 : 495.0
+      (Math.sin(2.0 * Math::PI * freq * frame / sr) * 0.5).to_f32
+    end
+
+    src_wav = File.tempfile("kino-mkv-audio-src", ".wav")
+    begin
+      File.open(src_wav.path, "wb") { |io| Kino::WAV.encode(io, stereo, sample_rate: sr, channels: 2) }
+
+      cases = [
+        {".webm", ["-c:a", "libopus", "-b:a", "128k"], Kino::Audio::Format::MKV},
+        {".webm", ["-c:a", "vorbis", "-strict", "-2"], Kino::Audio::Format::MKV},
+        {".mkv", ["-c:a", "aac", "-b:a", "192k"], Kino::Audio::Format::MKV},
+        {".mkv", ["-c:a", "flac"], Kino::Audio::Format::MKV},
+        {".mov", ["-c:a", "pcm_s16le", "-movflags", "+faststart"], Kino::Audio::Format::MOV},
+      ]
+
+      cases.each do |ext, codec_args, expected_fmt|
+        out_file = File.tempfile("kino-mkv-audio-ff", ext)
+        begin
+          status = Process.run(
+            ffmpeg,
+            ["-y", "-v", "error", "-i", src_wav.path, *codec_args, out_file.path],
+            output: Process::Redirect::Close,
+            error: Process::Redirect::Close,
+          )
+          next unless status.success?
+
+          bytes = File.read(out_file.path).to_slice
+
+          dec = Kino::Audio::Decoder.new(IO::Memory.new(bytes, false))
+          dec.format.should eq(expected_fmt)
+
+          pcm = Kino::Audio.decode(bytes)
+          pcm.sample_rate.should eq(sr)
+          pcm.channels.should eq(2)
+          peak_correlation(stereo, pcm.samples, 2).should be > 0.97
+
+          ns_pcm = Kino::Audio.decode(NonSeekableIO.new(IO::Memory.new(bytes, false)))
+          ns_pcm.sample_rate.should eq(sr)
+          ns_pcm.channels.should eq(2)
+          peak_correlation(stereo, ns_pcm.samples, 2).should be > 0.97
+        ensure
+          out_file.delete
+        end
+      end
+
+      # Verify MKV MP3 (A_MPEG/L3) demuxes identically to standalone MP3 over seekable and streaming IOs
+      mp3_file = File.tempfile("kino-mp3-ref", ".mp3")
+      mkv_mp3_file = File.tempfile("kino-mkv-mp3", ".mkv")
+      begin
+        s1 = Process.run(ffmpeg, ["-y", "-v", "error", "-i", src_wav.path, "-c:a", "libmp3lame", "-b:a", "192k", mp3_file.path],
+          output: Process::Redirect::Close, error: Process::Redirect::Close)
+        s2 = Process.run(ffmpeg, ["-y", "-v", "error", "-i", mp3_file.path, "-c:a", "copy", mkv_mp3_file.path],
+          output: Process::Redirect::Close, error: Process::Redirect::Close)
+        if s1.success? && s2.success?
+          ref_pcm = Kino::Audio.decode(File.read(mp3_file.path).to_slice)
+          mkv_bytes = File.read(mkv_mp3_file.path).to_slice
+          dec = Kino::Audio::Decoder.new(IO::Memory.new(mkv_bytes, false))
+          dec.format.should eq(Kino::Audio::Format::MKV)
+
+          mkv_pcm = Kino::Audio.decode(mkv_bytes)
+          mkv_pcm.sample_rate.should eq(sr)
+          mkv_pcm.channels.should eq(2)
+          peak_correlation(ref_pcm.samples, mkv_pcm.samples, 2, max_lag: 2500).should be > 0.999
+
+          ns_pcm = Kino::Audio.decode(NonSeekableIO.new(IO::Memory.new(mkv_bytes, false)))
+          ns_pcm.sample_rate.should eq(sr)
+          ns_pcm.channels.should eq(2)
+          peak_correlation(ref_pcm.samples, ns_pcm.samples, 2, max_lag: 2500).should be > 0.999
+        end
+      ensure
+        mp3_file.delete
+        mkv_mp3_file.delete
       end
     ensure
       src_wav.delete

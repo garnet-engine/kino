@@ -1,6 +1,6 @@
 name: kino
 version: 0.1.0
-description: Pure-Crystal video and audio encoding/decoding framework (H.264, AAC-LC, MP4, WAV, AIFF/CAF, FLAC, MP3, Ogg Vorbis, Ogg Opus)
+description: Pure-Crystal video, audio, and subtitle encoding/decoding framework (H.264, HEVC, VP9, AV1, AAC-LC, ALAC, FLAC, MP3, Vorbis, Opus, WAV, AIFF/CAF, MP4, MOV, MKV/WebM, MPEG-TS, SRT, WebVTT, ASS, PGS)
 crystal: ">= 1.19.1"
 license: MIT
 authors:
@@ -19,11 +19,29 @@ dependencies:
   kino-h264:
     github: kino-cr/kino-h264
     branch: main
+  kino-hevc:
+    github: kino-cr/kino-hevc
+    branch: main
+  kino-vp9:
+    github: kino-cr/kino-vp9
+    branch: main
+  kino-av1:
+    github: kino-cr/kino-av1
+    branch: main
   kino-aac:
     github: kino-cr/kino-aac
     branch: main
   kino-mp4:
     github: kino-cr/kino-mp4
+    branch: main
+  kino-mov:
+    github: kino-cr/kino-mov
+    branch: main
+  kino-mkv:
+    github: kino-cr/kino-mkv
+    branch: main
+  kino-ts:
+    github: kino-cr/kino-ts
     branch: main
   kino-wav:
     github: kino-cr/kino-wav
@@ -37,6 +55,9 @@ dependencies:
   kino-mp3:
     github: kino-cr/kino-mp3
     branch: main
+  kino-ac3:
+    github: kino-cr/kino-ac3
+    branch: main
   kino-ogg:
     github: kino-cr/kino-ogg
     branch: main
@@ -45,4 +66,16 @@ dependencies:
     branch: main
   kino-opus:
     github: kino-cr/kino-opus
+    branch: main
+  kino-srt:
+    github: kino-cr/kino-srt
+    branch: main
+  kino-webvtt:
+    github: kino-cr/kino-webvtt
+    branch: main
+  kino-ass:
+    github: kino-cr/kino-ass
+    branch: main
+  kino-pgs:
+    github: kino-cr/kino-pgs
     branch: main
