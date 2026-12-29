@@ -490,6 +490,6 @@ module Kino::Video
   end
 
   def self.decode(bytes : Bytes, *, hardware : Bool = true) : Array(Frame)
-    decode(IO::Memory.new(bytes, writable: false), hardware: hardware)
+    decode(IO::Memory.new(bytes, false), hardware: hardware)
   end
 end

@@ -164,7 +164,7 @@ describe Kino::Video do
     mkv_bytes = mkv_io.to_slice
 
     [false, true].each do |use_hw|
-      dec = Kino::Video::Decoder.new(IO::Memory.new(mkv_bytes, writable: false), hardware: use_hw)
+      dec = Kino::Video::Decoder.new(IO::Memory.new(mkv_bytes, false), hardware: use_hw)
       begin
         dec.codec.should eq("V_MPEG4/ISO/AVC")
         dec.width.should eq(width)
@@ -179,7 +179,7 @@ describe Kino::Video do
         dec.close
       end
     end
-    Kino::Video.decode(NonSeekableVideoIO.new(IO::Memory.new(mkv_bytes, writable: false)), hardware: false).size.should eq(6)
+    Kino::Video.decode(NonSeekableVideoIO.new(IO::Memory.new(mkv_bytes, false)), hardware: false).size.should eq(6)
 
     # 2. MPEG-TS (H.264 Annex-B)
     ts_io = IO::Memory.new
@@ -202,7 +202,7 @@ describe Kino::Video do
     ts_bytes = ts_io.to_slice
 
     [false, true].each do |use_hw|
-      dec = Kino::Video::Decoder.new(IO::Memory.new(ts_bytes, writable: false), hardware: use_hw)
+      dec = Kino::Video::Decoder.new(IO::Memory.new(ts_bytes, false), hardware: use_hw)
       begin
         dec.codec.should eq("h264")
         frames = [] of Kino::Video::Frame
@@ -215,7 +215,7 @@ describe Kino::Video do
         dec.close
       end
     end
-    Kino::Video.decode(NonSeekableVideoIO.new(IO::Memory.new(ts_bytes, writable: false)), hardware: false).size.should eq(6)
+    Kino::Video.decode(NonSeekableVideoIO.new(IO::Memory.new(ts_bytes, false)), hardware: false).size.should eq(6)
 
     # 3. QuickTime MOV (avc1)
     mov_io = IO::Memory.new

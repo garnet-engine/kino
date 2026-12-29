@@ -84,7 +84,7 @@ describe Kino::Audio do
 
       # Non-seekable IO auto-sniff decode (MOV::Writer writes mdat before moov, so skip non-seekable for MOV)
       unless fmt.mov?
-        ns_pcm = Kino::Audio.decode(NonSeekableIO.new(IO::Memory.new(encoded, writable: false)))
+        ns_pcm = Kino::Audio.decode(NonSeekableIO.new(IO::Memory.new(encoded, false)))
         ns_pcm.sample_rate.should eq(sr)
         ns_pcm.channels.should eq(2)
         peak_correlation(stereo, ns_pcm.samples, 2).should be > 0.97
@@ -238,7 +238,7 @@ describe Kino::Audio do
       writer.finish
       mov_bytes = mov_io.to_slice
 
-      dec = Kino::Audio::Decoder.new(IO::Memory.new(mov_bytes, writable: false))
+      dec = Kino::Audio::Decoder.new(IO::Memory.new(mov_bytes, false))
       dec.format.should eq(Kino::Audio::Format::MOV)
       pcm = Kino::Audio.decode(mov_bytes)
       pcm.sample_rate.should eq(sr)
@@ -286,7 +286,7 @@ describe Kino::Audio do
 
           bytes = File.read(out_file.path).to_slice
 
-          dec = Kino::Audio::Decoder.new(IO::Memory.new(bytes, writable: false))
+          dec = Kino::Audio::Decoder.new(IO::Memory.new(bytes, false))
           dec.format.should eq(expected_fmt)
 
           pcm = Kino::Audio.decode(bytes)
@@ -294,7 +294,7 @@ describe Kino::Audio do
           pcm.channels.should eq(2)
           peak_correlation(stereo, pcm.samples, 2).should be > 0.97
 
-          ns_pcm = Kino::Audio.decode(NonSeekableIO.new(IO::Memory.new(bytes, writable: false)))
+          ns_pcm = Kino::Audio.decode(NonSeekableIO.new(IO::Memory.new(bytes, false)))
           ns_pcm.sample_rate.should eq(sr)
           ns_pcm.channels.should eq(2)
           peak_correlation(stereo, ns_pcm.samples, 2).should be > 0.97
@@ -314,7 +314,7 @@ describe Kino::Audio do
         if s1.success? && s2.success?
           ref_pcm = Kino::Audio.decode(File.read(mp3_file.path).to_slice)
           mkv_bytes = File.read(mkv_mp3_file.path).to_slice
-          dec = Kino::Audio::Decoder.new(IO::Memory.new(mkv_bytes, writable: false))
+          dec = Kino::Audio::Decoder.new(IO::Memory.new(mkv_bytes, false))
           dec.format.should eq(Kino::Audio::Format::MKV)
 
           mkv_pcm = Kino::Audio.decode(mkv_bytes)
@@ -322,7 +322,7 @@ describe Kino::Audio do
           mkv_pcm.channels.should eq(2)
           peak_correlation(ref_pcm.samples, mkv_pcm.samples, 2, max_lag: 2500).should be > 0.999
 
-          ns_pcm = Kino::Audio.decode(NonSeekableIO.new(IO::Memory.new(mkv_bytes, writable: false)))
+          ns_pcm = Kino::Audio.decode(NonSeekableIO.new(IO::Memory.new(mkv_bytes, false)))
           ns_pcm.sample_rate.should eq(sr)
           ns_pcm.channels.should eq(2)
           peak_correlation(ref_pcm.samples, ns_pcm.samples, 2, max_lag: 2500).should be > 0.999

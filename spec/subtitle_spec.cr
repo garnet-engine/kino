@@ -294,7 +294,7 @@ describe Kino::Subtitle do
       writer.write_packet(tn, "0,0,Default,,0,0,0,,{\\an8}MKV ASS Line".to_slice, pts_ns: 2_000_000_000_i64, duration_ns: 3_000_000_000_i64, keyframe: true)
       writer.finish
 
-      reader = Kino::MKV::Reader.new(IO::Memory.new(io.to_slice, writable: false))
+      reader = Kino::MKV::Reader.new(IO::Memory.new(io.to_slice, false))
       track = Kino::Subtitle.from_mkv(reader, tn)
       track.format.should eq(Kino::Subtitle::Format::ASS)
       track.play_res_x.should eq(1920)

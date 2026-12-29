@@ -446,7 +446,7 @@ module Kino::Audio
 
   def self.decode(bytes : Bytes, *, sample_rate : Int32? = nil, channels : Int32 = 2,
                   max_frames : Int32? = nil, format : Format? = nil) : PCM
-    decode(IO::Memory.new(bytes, writable: false),
+    decode(IO::Memory.new(bytes, false),
       sample_rate: sample_rate, channels: channels, max_frames: max_frames, format: format)
   end
 

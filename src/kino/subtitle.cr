@@ -305,12 +305,12 @@ module Kino::Subtitle
 
     if format.nil?
       if mkv_container?(bytes)
-        reader = Kino::MKV::Reader.new(IO::Memory.new(bytes, writable: false))
+        reader = Kino::MKV::Reader.new(IO::Memory.new(bytes, false))
         return from_mkv(reader)
       end
 
       if mp4_or_mov_container?(bytes)
-        reader = Kino::MP4::Reader.new(IO::Memory.new(bytes, writable: false))
+        reader = Kino::MP4::Reader.new(IO::Memory.new(bytes, false))
         return from_mp4(reader)
       end
     end
@@ -324,7 +324,7 @@ module Kino::Subtitle
     in .pgs?     then decode_pgs(bytes)
     in .tx3_g?
       if mp4_or_mov_container?(bytes)
-        reader = Kino::MP4::Reader.new(IO::Memory.new(bytes, writable: false))
+        reader = Kino::MP4::Reader.new(IO::Memory.new(bytes, false))
         from_mp4(reader)
       else
         raise Error.new("TX3G subtitles require an MP4/MOV container")
@@ -572,7 +572,7 @@ module Kino::Subtitle
   end
 
   private def self.detect_mkv_format(bytes : Bytes) : Format?
-    reader = Kino::MKV::Reader.new(IO::Memory.new(bytes, writable: false))
+    reader = Kino::MKV::Reader.new(IO::Memory.new(bytes, false))
     track = reader.first_subtitle_track
     return unless track
 
@@ -587,7 +587,7 @@ module Kino::Subtitle
   end
 
   private def self.detect_mp4_format(bytes : Bytes) : Format?
-    reader = Kino::MP4::Reader.new(IO::Memory.new(bytes, writable: false))
+    reader = Kino::MP4::Reader.new(IO::Memory.new(bytes, false))
     track = reader.first_subtitle_track
     return unless track
 
