@@ -49,6 +49,20 @@ module Kino
     @audio_bitrate : Int32
     @accept_audio : Bool
 
+    # Opens a `Kino::Recorder`, yields it to the block, finishes it on normal
+    # completion, and always closes it when the block exits. Returns the
+    # block's value.
+    def self.open(*args, **kwargs, &)
+      recorder = new(*args, **kwargs)
+      begin
+        result = yield recorder
+        recorder.finish unless recorder.finished? || recorder.closed?
+        result
+      ensure
+        recorder.close
+      end
+    end
+
     # Records to a file at *path*. Defaults to progressive `+faststart` MP4
     # (`fragmented: false`).
     def initialize(path : String, *, width : Int32, height : Int32, @fps : Int32 = 30,

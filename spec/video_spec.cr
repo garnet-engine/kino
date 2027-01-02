@@ -387,4 +387,31 @@ describe Kino::Video do
       end
     end
   end
+
+  it "supports block-scoped Kino::Video::Decoder.open returning the block value and closing on exit or exception" do
+    mp4_io = IO::Memory.new
+    Kino::Recorder.open(mp4_io, width: 32, height: 32, fps: 15, accept_audio: false, fragmented: false) do |rec|
+      rec.write_rgb(Bytes.new(32 * 32 * 3, 0x80_u8))
+    end
+    mp4_bytes = mp4_io.to_slice
+
+    captured : Kino::Video::Decoder? = nil
+    count = Kino::Video::Decoder.open(IO::Memory.new(mp4_bytes, false), hardware: false) do |dec|
+      captured = dec
+      n = 0
+      dec.each_frame { n += 1 }
+      n
+    end
+    count.should eq(1)
+    captured.not_nil!.closed?.should be_true
+
+    errored : Kino::Video::Decoder? = nil
+    expect_raises(Exception, "decode failed") do
+      Kino::Video::Decoder.open(IO::Memory.new(mp4_bytes, false), hardware: false) do |dec|
+        errored = dec
+        raise "decode failed"
+      end
+    end
+    errored.not_nil!.closed?.should be_true
+  end
 end

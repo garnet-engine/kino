@@ -4,6 +4,15 @@ module Kino::Audio
   end
 
   class PlaylistSource < Kino::Mixer::Session::PlaylistSource
+    def self.open(*args, **kwargs, &)
+      source = new(*args, **kwargs)
+      begin
+        yield source
+      ensure
+        source.close
+      end
+    end
+
     protected def decoder_for(file : File, rate : Int32) : Kino::Audio::Decoder
       Kino::Audio::Decoder.new(file, sample_rate: rate, channels: 2)
     end
@@ -11,6 +20,15 @@ module Kino::Audio
 
   # Mixer session with the decoders selected by the Kino umbrella shard.
   class Session < Kino::Mixer::Session
+    def self.open(*args, **kwargs, &)
+      session = new(*args, **kwargs)
+      begin
+        yield session
+      ensure
+        session.close
+      end
+    end
+
     protected def stream_class
       DecodedStream
     end
@@ -18,6 +36,15 @@ module Kino::Audio
     class DecodedStream < Kino::Mixer::Session::Stream
       @decoder : Kino::Audio::Decoder? = nil
       @owned_io : IO? = nil
+
+      def self.open(*args, **kwargs, &)
+        stream = new(*args, **kwargs)
+        begin
+          yield stream
+        ensure
+          stream.close
+        end
+      end
 
       protected def stream_error(message) : Exception
         Kino::Mixer::PlaybackError.new(message)

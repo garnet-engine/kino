@@ -337,6 +337,17 @@ module Kino::Video
 
     private REORDER_DEPTH = 16
 
+    # Opens a `Kino::Video::Decoder`, yields it to the block, and ensures it is
+    # closed when the block exits. Returns the block's value.
+    def self.open(*args, **kwargs, &)
+      decoder = new(*args, **kwargs)
+      begin
+        yield decoder
+      ensure
+        decoder.close
+      end
+    end
+
     def initialize(io : IO, *, hardware : Bool = true, zero_copy : Bool = false)
       @container, stream = detect_container(io)
       @codec_config = open_container!(stream)

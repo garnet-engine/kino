@@ -53,4 +53,42 @@ describe Kino::Recorder do
       FileUtils.rm_rf(dir)
     end
   end
+
+  it "supports block-scoped .open with auto-finish, idempotent manual finish, and close on exception" do
+    io = IO::Memory.new
+    rgb = Bytes.new(32 * 32 * 3, 0x40_u8)
+    captured : Kino::Recorder? = nil
+
+    result = Kino::Recorder.open(io, width: 32, height: 32, fps: 15, accept_audio: false, fragmented: false) do |rec|
+      captured = rec
+      rec.write_rgb(rgb)
+      :recorded
+    end
+
+    result.should eq(:recorded)
+    captured.not_nil!.finished?.should be_true
+    captured.not_nil!.closed?.should be_true
+    Kino::Video.decode(io.to_slice, hardware: false).size.should eq(1)
+
+    io2 = IO::Memory.new
+    size_after_manual = 0
+    Kino::Recorder.open(io2, width: 32, height: 32, fps: 15, accept_audio: false, fragmented: false) do |rec|
+      rec.write_rgb(rgb)
+      rec.finish
+      size_after_manual = io2.size
+    end
+    io2.size.should eq(size_after_manual)
+
+    io3 = IO::Memory.new
+    aborted : Kino::Recorder? = nil
+    expect_raises(Exception, "boom") do
+      Kino::Recorder.open(io3, width: 32, height: 32, fps: 15, accept_audio: false, fragmented: false) do |rec|
+        aborted = rec
+        rec.write_rgb(rgb)
+        raise "boom"
+      end
+    end
+    aborted.not_nil!.finished?.should be_false
+    aborted.not_nil!.closed?.should be_true
+  end
 end

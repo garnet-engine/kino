@@ -51,4 +51,28 @@ describe Kino::Audio::Session do
     session.active?(voice).should be_true
     session.close
   end
+
+  it "supports block-scoped .open on Session and DecodedStream returning block value and closing on exit or exception" do
+    val = Kino::Audio::Session.open do |session|
+      session.play_stream(session_wav)
+      :session_ok
+    end
+    val.should eq(:session_ok)
+
+    io = IO::Memory.new(session_wav, false)
+    stream_val = Kino::Audio::Session::DecodedStream.open(io, 48_000, 0, 0_u64, 1_f32, 0_f32, false, 64, owns_io: true) do |_stream|
+      io.closed?.should be_false
+      :stream_ok
+    end
+    stream_val.should eq(:stream_ok)
+    io.closed?.should be_true
+
+    io_err = IO::Memory.new(session_wav, false)
+    expect_raises(Exception, "stream boom") do
+      Kino::Audio::Session::DecodedStream.open(io_err, 48_000, 0, 0_u64, 1_f32, 0_f32, false, 64, owns_io: true) do |_stream|
+        raise "stream boom"
+      end
+    end
+    io_err.closed?.should be_true
+  end
 end

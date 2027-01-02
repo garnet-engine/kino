@@ -16,6 +16,15 @@ module Kino::Audio
       FileReader.new(@path, sample_rate)
     end
 
+    def open(sample_rate : Int32, &)
+      reader = open(sample_rate)
+      begin
+        yield reader
+      ensure
+        reader.close
+      end
+    end
+
     private class FileReader < Reader
       @file : File
       @decoder : Kino::Audio::Decoder
@@ -81,6 +90,15 @@ module Kino::Audio
     # Inspectors draw the same envelope curve that the renderer samples.
     def self.adsr_level(start : Float64, target : Float64, fraction : Float64, curve : Float64)
       MelodyBay::PatchSource.adsr_level(start, target, fraction, curve)
+    end
+
+    def self.open(*args, **kwargs, &)
+      source = new(*args, **kwargs)
+      begin
+        yield source
+      ensure
+        source.close
+      end
     end
 
     def initialize(patch : MelodyBay::SoundPatch, clips = {} of String => Kino::Mixer::Sound,
