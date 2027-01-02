@@ -711,6 +711,11 @@ module Kino::Video
         hevc.flush.each { |f| @decode_queue << update_dimensions(f) }
         return @decode_queue.shift unless @decode_queue.empty?
       end
+      if (mpeg2 = @mpeg2) && !@mpeg2_flushed
+        @mpeg2_flushed = true
+        mpeg2.flush { |f| @decode_queue << update_dimensions(f) }
+        return @decode_queue.shift unless @decode_queue.empty?
+      end
       nil
     end
 

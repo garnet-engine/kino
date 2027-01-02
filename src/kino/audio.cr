@@ -15,6 +15,7 @@ module Kino::Audio
     TrueHD
     OggVorbis
     OggOpus
+    OggFLAC
     AAC
     MP4
     MOV
@@ -103,6 +104,95 @@ module Kino::Audio
     end
   end
 
+  # Streaming Ogg-FLAC (Xiph Ogg FLAC 1.0) decoder wrapping `Kino::Ogg::Reader`
+  # and feeding the embedded native FLAC stream to `Kino::FLAC::Decoder`.
+  private class OggFLACDecoder
+    private class PacketStreamIO < IO
+      @reader : Ogg::Reader
+      @buf : Bytes = Bytes.empty
+      @pos : Int32 = 0
+      @eof : Bool = false
+
+      def initialize(@reader : Ogg::Reader, initial : Bytes)
+        @buf = initial
+      end
+
+      def read(slice : Bytes) : Int32
+        return 0 if slice.empty? || @eof
+        while @pos >= @buf.size
+          pkt = @reader.read_packet
+          unless pkt
+            @eof = true
+            return 0
+          end
+          @buf = pkt.data
+          @pos = 0
+        end
+        avail = @buf.size - @pos
+        take = slice.size < avail ? slice.size : avail
+        slice[0, take].copy_from(@buf[@pos, take])
+        @pos += take
+        take
+      end
+
+      def write(slice : Bytes) : Nil
+        raise IO::Error.new("PacketStreamIO is read-only")
+      end
+    end
+
+    getter sample_rate : Int32
+    getter channels : Int32
+
+    @io : IO
+    @base_pos : Int64?
+    @flac : FLAC::Decoder
+    @header_bytes : Bytes
+
+    def initialize(@io : IO)
+      @base_pos = begin
+        @io.pos.to_i64
+      rescue IO::Error
+        nil
+      end
+      @flac, @header_bytes = open_decoder!(@io)
+      @sample_rate = @flac.sample_rate
+      @channels = @flac.channels
+    end
+
+    def read(buffer : Slice(Float32)) : Int32
+      @flac.read(buffer)
+    end
+
+    def seek(frame : Int64) : Nil
+      base = @base_pos || raise Error.new("Underlying Ogg-FLAC IO is not seekable")
+      @io.pos = base
+      @flac, _ = open_decoder!(@io)
+      return if frame <= 0
+
+      skip_buf = Slice(Float32).new(2048 * @channels)
+      remaining = frame
+      while remaining > 0
+        want = remaining < 2048 ? remaining.to_i32 : 2048
+        got = @flac.read(skip_buf[0, want * @channels])
+        break if got == 0
+        remaining -= got
+      end
+    end
+
+    private def open_decoder!(io : IO) : {FLAC::Decoder, Bytes}
+      reader = Ogg::Reader.new(io)
+      bos = reader.read_packet || raise Error.new("Empty Ogg-FLAC stream")
+      data = bos.data
+      unless data.size >= 51 && data[0] == 0x7F_u8 && String.new(data[1, 4]) == "FLAC" &&
+             String.new(data[9, 4]) == "fLaC"
+        raise Error.new("Invalid Ogg-FLAC identification packet")
+      end
+      native_prefix = data[9..]
+      stream = PacketStreamIO.new(reader, native_prefix)
+      {FLAC::Decoder.new(stream), native_prefix}
+    end
+  end
+
   # Unified streaming audio decoder operating on any Crystal `IO`.
   # Automatically detects WAV, AIFF/AIFF-C, Apple CAF, FLAC, MP3, Ogg Vorbis,
   # Ogg Opus, ADTS AAC, MP4/M4A, QuickTime MOV, and Matroska/WebM (MKV/MKA/WebM)
@@ -111,7 +201,7 @@ module Kino::Audio
   class Decoder
     alias CodecDecoder = WAV::Decoder | AIFF::Decoder | CAFAudioDecoder | FLAC::Decoder |
                          MP3::Decoder | AC3::Decoder | DTS::Decoder | WavPack::Decoder | TrueHD::Decoder |
-                         Vorbis::Decoder | Opus::Decoder | AAC::ADTSDecoder |
+                         Vorbis::Decoder | Opus::Decoder | OggFLACDecoder | AAC::ADTSDecoder |
                          MP4AudioDecoder | MKVAudioDecoder | AVIAudioDecoder | FLVAudioDecoder |
                          ASFAudioDecoder | TSAudioDecoder |
                          MOD::Decoder | XM::Decoder | S3M::Decoder | IT::Decoder | MIDI::Decoder |
@@ -244,6 +334,7 @@ module Kino::Audio
       in .true_hd?     then TrueHD::Decoder.new(stream)
       in .ogg_vorbis?  then Vorbis::Decoder.new(stream)
       in .ogg_opus?    then Opus::Decoder.new(stream)
+      in .ogg_flac?    then OggFLACDecoder.new(stream)
       in .aac?         then AAC::ADTSDecoder.new(stream)
       in .mp4?, .mov?  then MP4AudioDecoder.new(stream, track_index: track_index)
       in .mkv?         then MKVAudioDecoder.new(stream, track_index: track_index)
@@ -606,9 +697,12 @@ module Kino::Audio
         elsif payload_off + 7 <= header.size && header[payload_off] == 0x01_u8 &&
               String.new(header[payload_off + 1, 6]) == "vorbis"
           return Format::OggVorbis
+        elsif payload_off + 5 <= header.size && header[payload_off] == 0x7F_u8 &&
+              String.new(header[payload_off + 1, 4]) == "FLAC"
+          return Format::OggFLAC
         end
       end
-      raise Error.new("Unsupported Ogg audio codec (expected Vorbis or Opus)")
+      raise Error.new("Unsupported Ogg audio codec (expected Vorbis, Opus, or FLAC)")
     end
 
     private def sniff_after_id3(header : Bytes, io : IO, base_pos : Int64?) : Format
@@ -680,7 +774,12 @@ module Kino::Audio
                   bitrate : Int32 = 192_000, bits_per_sample : Int32 = 16) : Nil
     case format
     in .wav?
-      fmt = bits_per_sample == 24 ? WAV::SampleFormat::PCM24 : (bits_per_sample == 32 ? WAV::SampleFormat::Float32 : WAV::SampleFormat::PCM16)
+      fmt = case bits_per_sample
+            when 24 then WAV::SampleFormat::PCM24
+            when 32 then WAV::SampleFormat::Float32
+            when 64 then WAV::SampleFormat::Float64
+            else         WAV::SampleFormat::PCM16
+            end
       WAV.encode(io, samples, sample_rate: sample_rate, channels: channels, format: fmt)
     in .aiff?
       fmt = bits_per_sample == 24 ? AIFF::SampleFormat::PCM24 : (bits_per_sample == 32 ? AIFF::SampleFormat::Float32 : AIFF::SampleFormat::PCM16)
@@ -699,6 +798,8 @@ module Kino::Audio
       Vorbis.encode(io, samples, sample_rate: sample_rate, channels: channels)
     in .ogg_opus?
       Opus.encode(io, samples, sample_rate: sample_rate, channels: channels, bitrate: bitrate)
+    in .ogg_flac?
+      encode_ogg_flac(io, samples, sample_rate, channels, bits_per_sample)
     in .aac?
       AAC.encode_adts(io, samples, sample_rate, channels, bitrate)
     in .mp4?
@@ -717,6 +818,57 @@ module Kino::Audio
     encode(format, io, samples, sample_rate: sample_rate, channels: channels,
       bitrate: bitrate, bits_per_sample: bits_per_sample)
     io.to_slice
+  end
+
+  private def self.encode_ogg_flac(io : IO, samples : Slice(Float32), sample_rate : Int32, channels : Int32, bits_per_sample : Int32) : Nil
+    mem = IO::Memory.new
+    block_size = FLAC::Encoder::DEFAULT_BLOCK_SIZE
+    enc = FLAC::Encoder.new(mem, sample_rate: sample_rate, channels: channels, bits_per_sample: bits_per_sample, block_size: block_size)
+    frame_ranges = [] of {Int32, Int32, Int64}
+
+    total_frames = samples.size // channels
+    pos_frame = 0
+    while pos_frame < total_frames
+      take = Math.min(block_size, total_frames - pos_frame)
+      before = mem.pos.to_i32
+      enc.write_interleaved(samples[pos_frame * channels, take * channels])
+      pos_frame += take
+      enc.finish if pos_frame >= total_frames
+      after = mem.pos.to_i32
+      if after > before
+        frame_ranges << {before, after - before, pos_frame.to_i64}
+      end
+    end
+    enc.finish unless enc.finished?
+
+    native = mem.to_slice
+    raise Error.new("FLAC encoder produced invalid stream") if native.size < 42
+
+    # Build Ogg-FLAC 1.0 BOS packet: 0x7F "FLAC" 1 0 0 1 + "fLaC" + STREAMINFO (is_last=0)
+    bos = Bytes.new(9 + 42)
+    bos[0] = 0x7F_u8
+    bos[1, 4].copy_from("FLAC".to_slice)
+    bos[5] = 1_u8
+    bos[6] = 0_u8
+    bos[7] = 0_u8
+    bos[8] = 1_u8 # 1 additional header packet (VORBIS_COMMENT)
+    bos[9, 42].copy_from(native[0, 42])
+    bos[13] &= 0x7F_u8 # clear is_last on STREAMINFO
+
+    # Build minimal VORBIS_COMMENT packet (is_last=1, type=4, len=12, vendor="kino", 0 comments)
+    vc = Bytes[
+      0x84_u8, 0x00_u8, 0x00_u8, 0x0C_u8,
+      0x04_u8, 0x00_u8, 0x00_u8, 0x00_u8,
+      'k'.ord.to_u8, 'i'.ord.to_u8, 'n'.ord.to_u8, 'o'.ord.to_u8,
+      0x00_u8, 0x00_u8, 0x00_u8, 0x00_u8,
+    ]
+
+    writer = Ogg::Writer.new(io)
+    writer.write_packet(bos, 0_i64, bos: true, flush: true)
+    writer.write_packet(vc, 0_i64, flush: true)
+    frame_ranges.each_with_index do |(off, len, granule), idx|
+      writer.write_packet(native[off, len], granule, eos: idx == frame_ranges.size - 1, flush: true)
+    end
   end
 
   private def self.encode_m4a(io : IO, samples : Slice(Float32), sample_rate : Int32, channels : Int32, bitrate : Int32) : Nil
