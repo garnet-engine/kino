@@ -78,4 +78,4 @@ end
 ```
 
 ALAC implementation, licensing, and packet API documentation live in the
-[kino-alac](https://github.com/kino-cr/kino-alac) shard.
+[kino-alac](https://github.com/kino-player/kino-alac) shard.

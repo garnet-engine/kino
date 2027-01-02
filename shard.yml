@@ -8,28 +8,28 @@ authors:
 
 dependencies:
   kino-alac:
-    github: kino-cr/kino-alac
+    github: kino-player/kino-alac
     branch: main
   kino-pcm:
-    github: kino-cr/kino-pcm
+    github: kino-player/kino-pcm
     branch: main
   kino-hw:
-    github: kino-cr/kino-hw
+    github: kino-player/kino-hw
     branch: main
   kino-h264:
-    github: kino-cr/kino-h264
+    github: kino-player/kino-h264
     branch: main
   kino-hevc:
-    github: kino-cr/kino-hevc
+    github: kino-player/kino-hevc
     branch: main
   kino-vp8:
     github: kino-player/kino-vp8
     branch: main
   kino-vp9:
-    github: kino-cr/kino-vp9
+    github: kino-player/kino-vp9
     branch: main
   kino-av1:
-    github: kino-cr/kino-av1
+    github: kino-player/kino-av1
     branch: main
   kino-mpeg2:
     github: kino-player/kino-mpeg2
@@ -38,19 +38,19 @@ dependencies:
     github: kino-player/kino-prores
     branch: main
   kino-aac:
-    github: kino-cr/kino-aac
+    github: kino-player/kino-aac
     branch: main
   kino-mp4:
-    github: kino-cr/kino-mp4
+    github: kino-player/kino-mp4
     branch: main
   kino-mov:
-    github: kino-cr/kino-mov
+    github: kino-player/kino-mov
     branch: main
   kino-mkv:
-    github: kino-cr/kino-mkv
+    github: kino-player/kino-mkv
     branch: main
   kino-ts:
-    github: kino-cr/kino-ts
+    github: kino-player/kino-ts
     branch: main
   kino-avi:
     github: kino-player/kino-avi
@@ -68,19 +68,19 @@ dependencies:
     github: kino-player/kino-hls
     branch: main
   kino-wav:
-    github: kino-cr/kino-wav
+    github: kino-player/kino-wav
     branch: main
   kino-aiff:
-    github: kino-cr/kino-aiff
+    github: kino-player/kino-aiff
     branch: main
   kino-flac:
-    github: kino-cr/kino-flac
+    github: kino-player/kino-flac
     branch: main
   kino-mp3:
-    github: kino-cr/kino-mp3
+    github: kino-player/kino-mp3
     branch: main
   kino-ac3:
-    github: kino-cr/kino-ac3
+    github: kino-player/kino-ac3
     branch: main
   kino-dts:
     github: kino-player/kino-dts
@@ -92,13 +92,13 @@ dependencies:
     github: kino-player/kino-truehd
     branch: main
   kino-ogg:
-    github: kino-cr/kino-ogg
+    github: kino-player/kino-ogg
     branch: main
   kino-vorbis:
-    github: kino-cr/kino-vorbis
+    github: kino-player/kino-vorbis
     branch: main
   kino-opus:
-    github: kino-cr/kino-opus
+    github: kino-player/kino-opus
     branch: main
   kino-mod:
     github: kino-player/kino-mod
@@ -128,16 +128,16 @@ dependencies:
     github: kino-player/kino-sid
     branch: main
   kino-srt:
-    github: kino-cr/kino-srt
+    github: kino-player/kino-srt
     branch: main
   kino-webvtt:
-    github: kino-cr/kino-webvtt
+    github: kino-player/kino-webvtt
     branch: main
   kino-ass:
-    github: kino-cr/kino-ass
+    github: kino-player/kino-ass
     branch: main
   kino-pgs:
-    github: kino-cr/kino-pgs
+    github: kino-player/kino-pgs
     branch: main
   kino-vobsub:
     github: kino-player/kino-vobsub
