@@ -2,6 +2,7 @@ require "kino-srt"
 require "kino-webvtt"
 require "kino-ass"
 require "kino-pgs"
+require "kino-vobsub"
 require "kino-mkv"
 require "kino-mp4"
 require "kino-mov"
@@ -16,6 +17,7 @@ module Kino::Subtitle
     WebVTT
     ASS
     PGS
+    VobSub
     TX3G
   end
 
@@ -279,6 +281,7 @@ module Kino::Subtitle
     return if bytes.empty?
 
     return Format::PGS if Kino::PGS.detect?(bytes)
+    return Format::VobSub if Kino::VobSub.detect_idx?(bytes) || Kino::VobSub.detect_sub?(bytes)
     return Format::WebVTT if Kino::WebVTT.detect?(bytes)
     return Format::ASS if Kino::ASS.detect?(bytes)
     return Format::SRT if Kino::SRT.detect?(bytes)
@@ -322,6 +325,7 @@ module Kino::Subtitle
     in .web_vtt? then decode_webvtt(bytes)
     in .ass?     then decode_ass(bytes)
     in .pgs?     then decode_pgs(bytes)
+    in .vob_sub? then decode_vobsub_bytes(bytes)
     in .tx3_g?
       if mp4_or_mov_container?(bytes)
         reader = Kino::MP4::Reader.new(IO::Memory.new(bytes, false))
@@ -353,6 +357,8 @@ module Kino::Subtitle
       mkv_vtt_track(reader, track_info, default_w, default_h, lang, name)
     when "S_HDMV/PGS"
       mkv_pgs_track(reader, track_info, default_w, default_h, lang, name)
+    when "S_VOBSUB"
+      mkv_vobsub_track(reader, track_info, default_w, default_h, lang, name)
     else
       raise Error.new("Unsupported MKV subtitle codec: #{track_info.codec_id}")
     end
@@ -471,6 +477,92 @@ module Kino::Subtitle
     build_pgs_track(display_sets, default_w, default_h, lang, name)
   end
 
+  private def self.mkv_vobsub_track(
+    reader : Kino::MKV::Reader,
+    track_info : Kino::MKV::TrackInfo,
+    default_w : Int32,
+    default_h : Int32,
+    lang : String,
+    name : String,
+  ) : Track
+    decoder = Kino::VobSub::Decoder.from_codec_private(track_info.codec_private)
+    res_x = decoder.video_width > 0 ? decoder.video_width : default_w
+    res_y = decoder.video_height > 0 ? decoder.video_height : default_h
+
+    vob_cues = [] of {Kino::VobSub::Cue, Float64}
+    reader.each_packet(track_info.track_number) do |pkt|
+      if vc = decoder.feed_spu(pkt.data, pkt.pts_seconds)
+        vob_cues << {vc, pkt.duration_seconds}
+      end
+    end
+
+    cues = [] of Cue
+    vob_cues.each_with_index do |(vc, pkt_dur), idx|
+      end_time = vc.end_pts || (pkt_dur > 0.0 ? vc.pts + pkt_dur : nil)
+      if end_time.nil?
+        end_time = if idx + 1 < vob_cues.size
+                     vob_cues[idx + 1][0].pts
+                   else
+                     vc.pts + 5.0
+                   end
+      end
+      end_time = vc.pts + 5.0 if end_time <= vc.pts
+
+      ov = vc.overlay
+      bm = BitmapOverlay.new(ov.x, ov.y, ov.width, ov.height, ov.rgba)
+      cues << Cue.new(
+        start_time: vc.pts,
+        end_time: end_time,
+        plain_text: "",
+        spans: [] of Span,
+        play_res_x: vc.video_width > 0 ? vc.video_width : res_x,
+        play_res_y: vc.video_height > 0 ? vc.video_height : res_y,
+        bitmap: bm,
+      )
+    end
+
+    Track.new(Format::VobSub, cues, play_res_x: res_x, play_res_y: res_y, language: lang, name: name)
+  end
+
+  # Decodes a standalone DVD VobSub `.idx` + `.sub` subtitle pair into a `Track`
+  # with `BitmapOverlay` cues ready for RGBA texture rendering.
+  def self.decode_vobsub(
+    idx : IO | String | Bytes,
+    sub : IO | Bytes,
+    *,
+    track_index : Int32? = nil,
+    language : String = "und",
+    name : String = "",
+  ) : Track
+    idx_text = case idx
+               in String then idx
+               in Bytes  then String.new(idx)
+               in IO     then idx.gets_to_end
+               end
+    sub_bytes = case sub
+                in Bytes then sub
+                in IO    then sub.getb_to_end
+                end
+
+    parsed_idx = Kino::VobSub::IdxFile.parse(idx_text)
+    decoder = Kino::VobSub::Decoder.new(parsed_idx)
+    vob_cues = decoder.decode_sub(sub_bytes, track_index: track_index)
+
+    res_x = decoder.video_width > 0 ? decoder.video_width : 720
+    res_y = decoder.video_height > 0 ? decoder.video_height : 480
+    resolved_lang = if language != "und"
+                      language
+                    elsif (ti = track_index) && (t = parsed_idx.tracks.find { |tr| tr.index == ti })
+                      t.id
+                    elsif t = parsed_idx.tracks.find { |tr| tr.index == parsed_idx.lang_index } || parsed_idx.tracks.first?
+                      t.id
+                    else
+                      "und"
+                    end
+
+    build_vobsub_track(vob_cues, res_x, res_y, resolved_lang, name)
+  end
+
   # Extracts and decodes a subtitle track from an open `Kino::MP4::Reader`.
   def self.from_mp4(reader : Kino::MP4::Reader, track_id : UInt32? = nil) : Track
     track_info = if tid = track_id
@@ -581,6 +673,7 @@ module Kino::Subtitle
     when "S_TEXT/ASS", "S_TEXT/SSA"    then Format::ASS
     when "S_TEXT/WEBVTT"               then Format::WebVTT
     when "S_HDMV/PGS"                  then Format::PGS
+    when "S_VOBSUB"                    then Format::VobSub
     end
   rescue
     nil
@@ -637,6 +730,50 @@ module Kino::Subtitle
   private def self.decode_pgs(bytes : Bytes) : Track
     display_sets = Kino::PGS.decode_sup(bytes)
     build_pgs_track(display_sets, 1920, 1080, "und", "")
+  end
+
+  private def self.decode_vobsub_bytes(bytes : Bytes) : Track
+    if Kino::VobSub.detect_idx?(bytes)
+      raise Error.new("VobSub .idx files require a paired .sub stream; use Kino::Subtitle.decode_vobsub(idx, sub)")
+    end
+    decoder = Kino::VobSub::Decoder.new
+    vob_cues = decoder.decode_sub(bytes)
+    build_vobsub_track(vob_cues, decoder.video_width, decoder.video_height, "und", "")
+  end
+
+  private def self.build_vobsub_track(
+    vob_cues : Array(Kino::VobSub::Cue),
+    default_w : Int32,
+    default_h : Int32,
+    language : String,
+    name : String,
+  ) : Track
+    cues = [] of Cue
+    vob_cues.each_with_index do |vc, idx|
+      end_time = vc.end_pts
+      if end_time.nil?
+        end_time = if idx + 1 < vob_cues.size
+                     vob_cues[idx + 1].pts
+                   else
+                     vc.pts + 5.0
+                   end
+      end
+      end_time = vc.pts + 5.0 if end_time <= vc.pts
+
+      ov = vc.overlay
+      bm = BitmapOverlay.new(ov.x, ov.y, ov.width, ov.height, ov.rgba)
+      cues << Cue.new(
+        start_time: vc.pts,
+        end_time: end_time,
+        plain_text: "",
+        spans: [] of Span,
+        play_res_x: vc.video_width > 0 ? vc.video_width : default_w,
+        play_res_y: vc.video_height > 0 ? vc.video_height : default_h,
+        bitmap: bm,
+      )
+    end
+
+    Track.new(Format::VobSub, cues, play_res_x: default_w, play_res_y: default_h, language: language, name: name)
   end
 
   private def self.convert_srt_spans(srt_spans : Array(Kino::SRT::Span)) : Array(Span)

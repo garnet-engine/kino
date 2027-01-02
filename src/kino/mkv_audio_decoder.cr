@@ -10,6 +10,9 @@ module Kino::Audio
       FLAC
       MP3
       AC3
+      DTS
+      TrueHD
+      WavPack
       RawPCM
     end
 
@@ -109,7 +112,8 @@ module Kino::Audio
     getter channels : Int32
     getter current_frame : Int64 = 0_i64
 
-    alias SubDecoder = Opus::Decoder | Vorbis::Decoder | FLAC::Decoder | MP3::Decoder | AC3::Decoder
+    alias SubDecoder = Opus::Decoder | Vorbis::Decoder | FLAC::Decoder | MP3::Decoder |
+                       AC3::Decoder | DTS::Decoder | TrueHD::Decoder | WavPack::Decoder
 
     @reader : MKV::Reader
     @track : MKV::TrackInfo
@@ -144,7 +148,7 @@ module Kino::Audio
       case @mode
       when Mode::AAC
         @aac.try(&.reset)
-      when Mode::Opus, Mode::Vorbis, Mode::FLAC, Mode::MP3, Mode::AC3
+      when Mode::Opus, Mode::Vorbis, Mode::FLAC, Mode::MP3, Mode::AC3, Mode::DTS, Mode::TrueHD, Mode::WavPack
         setup_codec!
       end
     end
@@ -184,8 +188,14 @@ module Kino::Audio
         Mode::FLAC
       when "A_MPEG/L3", "A_MPEG/L2", "A_MPEG/L1"
         Mode::MP3
-      when "A_AC3"
+      when "A_AC3", "A_EAC3"
         Mode::AC3
+      when "A_DTS"
+        Mode::DTS
+      when "A_TRUEHD", "A_MLP"
+        Mode::TrueHD
+      when "A_WAVPACK4"
+        Mode::WavPack
       when "A_PCM/INT/LIT", "A_PCM/INT/BIG", "A_PCM/FLOAT/IEEE"
         Mode::RawPCM
       else
@@ -220,6 +230,24 @@ module Kino::Audio
       in .ac3?
         stream = PacketStreamIO.new(@reader, @track.track_number, Bytes.empty)
         dec = AC3::Decoder.new(stream, downmix_stereo: true)
+        @sub_decoder = dec
+        @sample_rate = dec.sample_rate
+        @channels = dec.channels
+      in .dts?
+        stream = PacketStreamIO.new(@reader, @track.track_number, Bytes.empty)
+        dec = DTS::Decoder.new(stream, downmix_stereo: true)
+        @sub_decoder = dec
+        @sample_rate = dec.sample_rate
+        @channels = dec.channels
+      in .true_hd?
+        stream = PacketStreamIO.new(@reader, @track.track_number, Bytes.empty)
+        dec = TrueHD::Decoder.new(stream)
+        @sub_decoder = dec
+        @sample_rate = dec.sample_rate
+        @channels = dec.channels
+      in .wav_pack?
+        stream = PacketStreamIO.new(@reader, @track.track_number, Bytes.empty)
+        dec = WavPack::Decoder.new(stream)
         @sub_decoder = dec
         @sample_rate = dec.sample_rate
         @channels = dec.channels

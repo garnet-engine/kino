@@ -1,6 +1,6 @@
 name: kino
 version: 0.1.0
-description: Pure-Crystal video, audio, and subtitle encoding/decoding framework (H.264, HEVC, VP9, AV1, AAC-LC, ALAC, FLAC, MP3, Vorbis, Opus, WAV, AIFF/CAF, MP4, MOV, MKV/WebM, MPEG-TS, SRT, WebVTT, ASS, PGS)
+description: Pure-Crystal video, audio, subtitle, tracker, retro, metadata, DSP, and mixer framework
 crystal: ">= 1.19.1"
 license: MIT
 authors:
@@ -22,11 +22,20 @@ dependencies:
   kino-hevc:
     github: kino-cr/kino-hevc
     branch: main
+  kino-vp8:
+    github: kino-player/kino-vp8
+    branch: main
   kino-vp9:
     github: kino-cr/kino-vp9
     branch: main
   kino-av1:
     github: kino-cr/kino-av1
+    branch: main
+  kino-mpeg2:
+    github: kino-player/kino-mpeg2
+    branch: main
+  kino-prores:
+    github: kino-player/kino-prores
     branch: main
   kino-aac:
     github: kino-cr/kino-aac
@@ -43,6 +52,21 @@ dependencies:
   kino-ts:
     github: kino-cr/kino-ts
     branch: main
+  kino-avi:
+    github: kino-player/kino-avi
+    branch: main
+  kino-caf:
+    github: kino-player/kino-caf
+    branch: main
+  kino-flv:
+    github: kino-player/kino-flv
+    branch: main
+  kino-asf:
+    github: kino-player/kino-asf
+    branch: main
+  kino-hls:
+    github: kino-player/kino-hls
+    branch: main
   kino-wav:
     github: kino-cr/kino-wav
     branch: main
@@ -58,6 +82,15 @@ dependencies:
   kino-ac3:
     github: kino-cr/kino-ac3
     branch: main
+  kino-dts:
+    github: kino-player/kino-dts
+    branch: main
+  kino-wavpack:
+    github: kino-player/kino-wavpack
+    branch: main
+  kino-truehd:
+    github: kino-player/kino-truehd
+    branch: main
   kino-ogg:
     github: kino-cr/kino-ogg
     branch: main
@@ -66,6 +99,33 @@ dependencies:
     branch: main
   kino-opus:
     github: kino-cr/kino-opus
+    branch: main
+  kino-mod:
+    github: kino-player/kino-mod
+    branch: main
+  kino-xm:
+    github: kino-player/kino-xm
+    branch: main
+  kino-s3m:
+    github: kino-player/kino-s3m
+    branch: main
+  kino-it:
+    github: kino-player/kino-it
+    branch: main
+  kino-midi:
+    github: kino-player/kino-midi
+    branch: main
+  kino-vgm:
+    github: kino-player/kino-vgm
+    branch: main
+  kino-spc:
+    github: kino-player/kino-spc
+    branch: main
+  kino-nsf:
+    github: kino-player/kino-nsf
+    branch: main
+  kino-sid:
+    github: kino-player/kino-sid
     branch: main
   kino-srt:
     github: kino-cr/kino-srt
@@ -78,4 +138,16 @@ dependencies:
     branch: main
   kino-pgs:
     github: kino-cr/kino-pgs
+    branch: main
+  kino-vobsub:
+    github: kino-player/kino-vobsub
+    branch: main
+  kino-id3:
+    github: kino-player/kino-id3
+    branch: main
+  kino-dsp:
+    github: kino-player/kino-dsp
+    branch: main
+  kino-mixer:
+    github: kino-player/kino-mixer
     branch: main

@@ -9,12 +9,29 @@ module Kino::Audio
     FLAC
     MP3
     AC3
+    EAC3
+    DTS
+    WavPack
+    TrueHD
     OggVorbis
     OggOpus
     AAC
     MP4
     MOV
     MKV
+    AVI
+    FLV
+    ASF
+    TS
+    MOD
+    XM
+    S3M
+    IT
+    MIDI
+    VGM
+    SPC
+    NSF
+    SID
   end
 
   # Raw interleaved `Float32` PCM audio buffer (samples in `[-1.0, 1.0]`).
@@ -92,12 +109,20 @@ module Kino::Audio
   # streams and decodes them directly to raw interleaved `Float32` PCM at the
   # requested target *sample_rate* and *channels*.
   class Decoder
-    alias CodecDecoder = WAV::Decoder | AIFF::Decoder | CAF::Decoder | FLAC::Decoder |
-                         MP3::Decoder | AC3::Decoder | Vorbis::Decoder | Opus::Decoder |
-                         AAC::ADTSDecoder | MP4AudioDecoder | MKVAudioDecoder
+    alias CodecDecoder = WAV::Decoder | AIFF::Decoder | CAFAudioDecoder | FLAC::Decoder |
+                         MP3::Decoder | AC3::Decoder | DTS::Decoder | WavPack::Decoder | TrueHD::Decoder |
+                         Vorbis::Decoder | Opus::Decoder | AAC::ADTSDecoder |
+                         MP4AudioDecoder | MKVAudioDecoder | AVIAudioDecoder | FLVAudioDecoder |
+                         ASFAudioDecoder | TSAudioDecoder |
+                         MOD::Decoder | XM::Decoder | S3M::Decoder | IT::Decoder | MIDI::Decoder |
+                         VGM::Decoder | SPC::Decoder | NSF::Decoder | SID::Decoder
 
     alias CodecError = ALAC::Error | ::Kino::PCM::Error | WAV::Error | AIFF::Error | FLAC::Error | MP3::Error |
-                       AC3::Error | Ogg::Error | Vorbis::Error | Opus::Error | AAC::Error | MP4::Error | MOV::Error | MKV::Error
+                       AC3::Error | DTS::Error | WavPack::Error | TrueHD::Error |
+                       Ogg::Error | Vorbis::Error | Opus::Error | AAC::Error |
+                       MP4::Error | MOV::Error | MKV::Error | AVI::Error | FLV::Error | ASF::Error | TS::Error |
+                       MOD::Error | XM::Error | S3M::Error | IT::Error | MIDI::Error |
+                       VGM::Error | SPC::Error | NSF::Error | SID::Error
 
     getter format : Format
     getter source_sample_rate : Int32
@@ -174,7 +199,7 @@ module Kino::Audio
       return {explicit_format, io} if explicit_format
 
       base_pos = current_pos(io)
-      probe = Bytes.new(64)
+      probe = Bytes.new(1084)
       got = read_up_to(io, probe)
       prefix = probe[0, got]
       detected = sniff_format(prefix, io, base_pos)
@@ -202,17 +227,33 @@ module Kino::Audio
 
     private def build_codec(fmt : Format, stream : IO, *, track_index : Int32 = 0) : CodecDecoder
       case fmt
-      in .wav?        then WAV::Decoder.new(stream)
-      in .aiff?       then AIFF::Decoder.new(stream)
-      in .caf?        then CAF::Decoder.new(stream)
-      in .flac?       then FLAC::Decoder.new(stream)
-      in .mp3?        then MP3::Decoder.new(stream)
-      in .ac3?        then AC3::Decoder.new(stream, downmix_stereo: true)
-      in .ogg_vorbis? then Vorbis::Decoder.new(stream)
-      in .ogg_opus?   then Opus::Decoder.new(stream)
-      in .aac?        then AAC::ADTSDecoder.new(stream)
-      in .mp4?, .mov? then MP4AudioDecoder.new(stream, track_index: track_index)
-      in .mkv?        then MKVAudioDecoder.new(stream, track_index: track_index)
+      in .wav?         then WAV::Decoder.new(stream)
+      in .aiff?        then AIFF::Decoder.new(stream)
+      in .caf?         then CAFAudioDecoder.new(stream)
+      in .flac?        then FLAC::Decoder.new(stream)
+      in .mp3?         then MP3::Decoder.new(stream)
+      in .ac3?, .eac3? then AC3::Decoder.new(stream, downmix_stereo: true)
+      in .dts?         then DTS::Decoder.new(stream, downmix_stereo: true)
+      in .wav_pack?    then WavPack::Decoder.new(stream)
+      in .true_hd?     then TrueHD::Decoder.new(stream)
+      in .ogg_vorbis?  then Vorbis::Decoder.new(stream)
+      in .ogg_opus?    then Opus::Decoder.new(stream)
+      in .aac?         then AAC::ADTSDecoder.new(stream)
+      in .mp4?, .mov?  then MP4AudioDecoder.new(stream, track_index: track_index)
+      in .mkv?         then MKVAudioDecoder.new(stream, track_index: track_index)
+      in .avi?         then AVIAudioDecoder.new(stream, track_index: track_index)
+      in .flv?         then FLVAudioDecoder.new(stream)
+      in .asf?         then ASFAudioDecoder.new(stream, track_index: track_index)
+      in .ts?          then TSAudioDecoder.new(stream, track_index: track_index)
+      in .mod?         then MOD::Decoder.new(stream)
+      in .xm?          then XM::Decoder.new(stream)
+      in .s3_m?        then S3M::Decoder.new(stream)
+      in .it?          then IT::Decoder.new(stream)
+      in .midi?        then MIDI::Decoder.new(stream)
+      in .vgm?         then VGM::Decoder.new(stream)
+      in .spc?         then SPC::Decoder.new(stream)
+      in .nsf?         then NSF::Decoder.new(stream)
+      in .sid?         then SID::Decoder.new(stream)
       end
     rescue ex : CodecError
       raise Error.new(ex.message)
@@ -319,7 +360,13 @@ module Kino::Audio
       end
       return sniff_ogg_codec(header) if ogg_magic?(header)
       return sniff_after_id3(header, io, base_pos) if id3_magic?(header)
-      return Format::AC3 if ac3_sync?(header)
+      if fmt = sniff_tracker_or_retro_magic(header)
+        return fmt
+      end
+      return sniff_ac3_or_eac3(header) if ac3_sync?(header)
+      return Format::DTS if dts_sync?(header)
+      return Format::TrueHD if truehd_sync?(header)
+      return Format::TS if mpeg_ts_magic?(header)
       return sniff_mpeg_sync(header[1]) if mpeg_sync?(header)
       raise Error.new("Unrecognized audio stream format")
     end
@@ -327,13 +374,89 @@ module Kino::Audio
     private def sniff_container_magic(header : Bytes) : Format?
       return if header.size < 4
       return Format::MKV if ebml_magic?(header)
+      return Format::ASF if asf_magic?(header)
+      return Format::FLV if flv_magic?(header)
       case String.new(header[0, 4])
       when "caff" then Format::CAF
       when "fLaC" then Format::FLAC
-      when "RIFF" then riff_wave?(header) ? Format::WAV : nil
+      when "wvpk" then Format::WavPack
+      when "RIFF"
+        return Format::WAV if riff_wave?(header)
+        return Format::AVI if riff_avi?(header)
+        nil
       when "FORM" then form_aiff?(header) ? Format::AIFF : nil
       else             sniff_isobmff_magic(header)
       end
+    end
+
+    private def sniff_tracker_or_retro_magic(header : Bytes) : Format?
+      return if header.size < 4
+      magic4 = String.new(header[0, 4])
+      case magic4
+      when "IMPM"         then return Format::IT
+      when "MThd"         then return Format::MIDI
+      when "Vgm "         then return Format::VGM
+      when "PSID", "RSID" then return Format::SID
+      when "NSFE"         then return Format::NSF
+      end
+      return Format::NSF if header.size >= 5 && magic4 == "NESM" && header[4] == 0x1A_u8
+      return Format::XM if header.size >= 17 && String.new(header[0, 17]) == "Extended Module: "
+      return Format::SPC if header.size >= 27 && String.new(header[0, 27]) == "SNES-SPC700 Sound File Data"
+      return Format::S3M if header.size >= 48 && String.new(header[44, 4]) == "SCRM"
+      return Format::VGM if gzip_magic?(header)
+      return Format::MOD if mod_magic?(header)
+      nil
+    end
+
+    private def asf_magic?(header : Bytes) : Bool
+      header.size >= 16 && ASF::GUID.from_slice(header[0, 16]) == ASF::GUID::HEADER_OBJECT
+    end
+
+    private def flv_magic?(header : Bytes) : Bool
+      header.size >= 9 && header[0] == 0x46_u8 && header[1] == 0x4C_u8 && header[2] == 0x56_u8 && header[3] == 0x01_u8
+    end
+
+    private def riff_avi?(header : Bytes) : Bool
+      header.size >= 12 && String.new(header[8, 4]) == "AVI "
+    end
+
+    private def mpeg_ts_magic?(header : Bytes) : Bool
+      (header.size >= 189 && header[0] == 0x47_u8 && header[188] == 0x47_u8) ||
+        (header.size >= 197 && header[4] == 0x47_u8 && header[196] == 0x47_u8)
+    end
+
+    private def gzip_magic?(header : Bytes) : Bool
+      header.size >= 10 && header[0] == 0x1F_u8 && header[1] == 0x8B_u8
+    end
+
+    private def mod_magic?(header : Bytes) : Bool
+      return false if header.size < 1084
+      tag = String.new(header[1080, 4])
+      return true if {"M.K.", "M!K!", "4CHN", "FLT4", "6CHN", "8CHN", "FLT8", "CD81", "2CHN", "5CHN", "7CHN", "9CHN", "TDZ1", "TDZ2", "TDZ3"}.includes?(tag)
+      tag.size == 4 && tag[0].ascii_number? && tag[1].ascii_number? && tag[2] == 'C' && tag[3] == 'H'
+    end
+
+    private def sniff_ac3_or_eac3(header : Bytes) : Format
+      if header.size >= 6
+        bsid = (header[5] >> 3) & 0x1F_u8
+        return Format::EAC3 if bsid > 10_u8
+      end
+      Format::AC3
+    end
+
+    private def dts_sync?(header : Bytes) : Bool
+      return false if header.size < 4
+      b0, b1, b2, b3 = header[0], header[1], header[2], header[3]
+      (b0 == 0x7F_u8 && b1 == 0xFE_u8 && b2 == 0x80_u8 && b3 == 0x01_u8) ||
+        (b0 == 0xFE_u8 && b1 == 0x7F_u8 && b2 == 0x01_u8 && b3 == 0x80_u8) ||
+        (b0 == 0x1F_u8 && b1 == 0xFF_u8 && b2 == 0xE8_u8 && b3 == 0x00_u8) ||
+        (b0 == 0xFF_u8 && b1 == 0x1F_u8 && b2 == 0x00_u8 && b3 == 0xE8_u8)
+    end
+
+    private def truehd_sync?(header : Bytes) : Bool
+      return false if header.size < 8
+      header[4] == 0xF8_u8 && header[5] == 0x72_u8 && header[6] == 0x6F_u8 &&
+        (header[7] == 0xBA_u8 || header[7] == 0xBB_u8)
     end
 
     private def sniff_isobmff_magic(header : Bytes) : Format?
@@ -468,8 +591,9 @@ module Kino::Audio
       FLAC.encode(io, samples, sample_rate: sample_rate, channels: channels, bits_per_sample: bits_per_sample)
     in .mp3?
       MP3.encode(io, samples, sample_rate: sample_rate, channels: channels, bitrate: bitrate)
-    in .ac3?
-      raise Error.new("AC-3 encoding is not supported")
+    in .ac3?, .eac3?, .dts?, .wav_pack?, .true_hd?, .avi?, .flv?, .asf?, .ts?,
+       .mod?, .xm?, .s3_m?, .it?, .midi?, .vgm?, .spc?, .nsf?, .sid?
+      raise Error.new("#{format} encoding is not supported")
     in .ogg_vorbis?
       Vorbis.encode(io, samples, sample_rate: sample_rate, channels: channels)
     in .ogg_opus?

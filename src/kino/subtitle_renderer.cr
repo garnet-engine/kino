@@ -144,9 +144,9 @@ module Kino::Subtitle
   #   `CoreText` + `CoreGraphics` anti-aliased text rasterizer.
   # - On all platforms (or when `Backend::Software` is requested), a pure-Crystal
   #   software rasterizer with an embedded 8x16 bitmap font is used.
-  # - Bitmap cues (`Cue#bitmap`, e.g. Blu-ray PGS) are composited directly with
-  #   nearest-neighbor scaling when `play_res_x`/`play_res_y` differs from the
-  #   target frame dimensions.
+  # - Bitmap cues (`Cue#bitmap`, e.g. Blu-ray PGS and DVD VobSub) are composited
+  #   directly with nearest-neighbor scaling when `play_res_x`/`play_res_y`
+  #   differs from the target frame dimensions.
   class Renderer
     enum Backend
       Auto
