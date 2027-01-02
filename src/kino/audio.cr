@@ -198,7 +198,7 @@ module Kino::Audio
   # Ogg Opus, ADTS AAC, MP4/M4A, QuickTime MOV, and Matroska/WebM (MKV/MKA/WebM)
   # streams and decodes them directly to raw interleaved `Float32` PCM at the
   # requested target *sample_rate* and *channels*.
-  class Decoder
+  class Decoder < Kino::Mixer::AudioSource
     alias CodecDecoder = WAV::Decoder | AIFF::Decoder | CAFAudioDecoder | FLAC::Decoder |
                          MP3::Decoder | AC3::Decoder | DTS::Decoder | WavPack::Decoder | TrueHD::Decoder |
                          Vorbis::Decoder | Opus::Decoder | OggFLACDecoder | AAC::ADTSDecoder |

@@ -410,4 +410,22 @@ describe Kino::Audio do
     stereo_fs.samples.all? { |s| s >= -1.0_f32 && s <= 1.0_f32 && !s.nan? }.should be_true
     stereo_fs.samples[0].should be_close(0.99_f32, 0.01_f32)
   end
+
+  it "conforms to Kino::Mixer::AudioSource directly without a wrapper" do
+    sr = 48_000
+    pcm = Slice(Float32).new(sr * 2) do |i|
+      (0.4 * Math.sin(Math::TAU * 440.0 * (i // 2) / sr)).to_f32
+    end
+    wav = Kino::Audio.encode(Kino::Audio::Format::WAV, pcm, sample_rate: sr, channels: 2)
+    dec = Kino::Audio::Decoder.new(IO::Memory.new(wav, false), sample_rate: sr)
+    dec.is_a?(Kino::Mixer::AudioSource).should be_true
+
+    engine = Kino::Mixer::Engine.new(sample_rate: sr)
+    bus = engine.add_bus("music")
+    bus.add_source(dec)
+
+    out_buf = Slice(Float32).new(2048 * 2)
+    engine.mix(out_buf).should eq(2048)
+    bus.meter.peak_left.should be > 0.1_f32
+  end
 end
