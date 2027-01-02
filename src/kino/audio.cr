@@ -575,6 +575,7 @@ module Kino::Audio
         return Format::WAV if riff_wave?(header)
         return Format::AVI if riff_avi?(header)
         nil
+      when "RF64" then riff_wave?(header) ? Format::WAV : nil
       when "FORM" then form_aiff?(header) ? Format::AIFF : nil
       else             sniff_isobmff_magic(header)
       end
@@ -791,7 +792,17 @@ module Kino::Audio
       FLAC.encode(io, samples, sample_rate: sample_rate, channels: channels, bits_per_sample: bits_per_sample)
     in .mp3?
       MP3.encode(io, samples, sample_rate: sample_rate, channels: channels, bitrate: bitrate)
-    in .ac3?, .eac3?, .dts?, .wav_pack?, .true_hd?, .avi?, .flv?, .asf?, .ts?,
+    in .ac3?
+      AC3.encode(io, samples, sample_rate: sample_rate, channels: channels, bitrate: bitrate)
+    in .dts?
+      DTS.encode(io, samples, sample_rate: sample_rate, channels: channels, bitrate: bitrate)
+    in .wav_pack?
+      WavPack.encode(io, samples, sample_rate: sample_rate, channels: channels, bits_per_sample: bits_per_sample)
+    in .true_hd?
+      TrueHD.encode(io, samples, sample_rate: sample_rate, channels: channels, bits_per_sample: bits_per_sample)
+    in .asf?
+      encode_asf(io, samples, sample_rate, channels, bitrate)
+    in .eac3?, .avi?, .flv?, .ts?,
        .mod?, .xm?, .s3_m?, .it?, .midi?, .vgm?, .spc?, .nsf?, .sid?
       raise Error.new("#{format} encoding is not supported")
     in .ogg_vorbis?
@@ -911,5 +922,26 @@ module Kino::Audio
       writer.write_packet(track_num, frame, pts_ns: idx.to_i64 * frame_ns, keyframe: true, duration_ns: frame_ns)
     end
     writer.finish
+  end
+
+  private def self.encode_asf(io : IO, samples : Slice(Float32), sample_rate : Int32, channels : Int32, bitrate : Int32) : Nil
+    enc = AAC::Encoder.new(sample_rate: sample_rate, channels: channels, bitrate: bitrate)
+    frames = enc.encode_interleaved(samples)
+    frames.concat(enc.flush)
+    ASF::Writer.open(io) do |writer|
+      stream_num = writer.add_audio_track(
+        format_tag: 0x00FF_u16,
+        channels: channels,
+        sample_rate: sample_rate,
+        avg_bytes_per_sec: bitrate // 8,
+        block_align: 1,
+        bits_per_sample: 16,
+        codec_private: enc.audio_specific_config,
+      )
+      frames.each_with_index do |frame, idx|
+        pts_ms = (idx.to_i64 * AAC::FrameDecoder::FRAME_SAMPLES * 1000_i64) // sample_rate.to_i64
+        writer.write_packet(stream_num, frame, pts_ms: pts_ms, keyframe: true)
+      end
+    end
   end
 end

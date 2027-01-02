@@ -428,4 +428,42 @@ describe Kino::Audio do
     engine.mix(out_buf).should eq(2048)
     bus.meter.peak_left.should be > 0.1_f32
   end
+
+  it "auto-sniffs and round-trips AC-3, DTS, WavPack, TrueHD, ASF, and RF64 WAV via Kino::Audio" do
+    sr = 48_000
+    frames = 9_600
+    stereo = Slice(Float32).new(frames * 2) do |idx|
+      channel = idx % 2
+      frame = idx // 2
+      freq = channel == 0 ? 440.0 : 660.0
+      (Math.sin(2.0 * Math::PI * freq * frame / sr) * 0.5).to_f32
+    end
+
+    [
+      {Kino::Audio::Format::AC3, 192_000},
+      {Kino::Audio::Format::DTS, 768_000},
+      {Kino::Audio::Format::WavPack, 0},
+      {Kino::Audio::Format::TrueHD, 0},
+      {Kino::Audio::Format::ASF, 192_000},
+    ].each do |fmt, br|
+      encoded = Kino::Audio.encode(fmt, stereo, sample_rate: sr, channels: 2, bitrate: br)
+      dec = Kino::Audio::Decoder.new(IO::Memory.new(encoded, writeable: false))
+      dec.format.should eq(fmt)
+      dec.sample_rate.should eq(sr)
+      dec.channels.should eq(2)
+
+      pcm = Kino::Audio.decode(encoded)
+      pcm.sample_rate.should eq(sr)
+      pcm.channels.should eq(2)
+      peak_correlation(stereo, pcm.samples, 2).should be > 0.98
+    end
+
+    # RF64 WAV auto-sniff & decode
+    rf64 = Kino::WAV.encode(stereo, sample_rate: sr, channels: 2, rf64: true)
+    dec = Kino::Audio::Decoder.new(IO::Memory.new(rf64, writeable: false))
+    dec.format.should eq(Kino::Audio::Format::WAV)
+    pcm = Kino::Audio.decode(rf64)
+    pcm.frames.should eq(frames)
+    peak_correlation(stereo, pcm.samples, 2, max_lag: 8).should be > 0.9999
+  end
 end
