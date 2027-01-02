@@ -7,14 +7,14 @@ on the individual shards below, rather than on `kino`.
 - `kino-alac`: ALAC packets; no shard dependencies.
 - `kino-pcm`: PCM conversion and G.711; no shard dependencies.
 - `kino-aac`: AAC packets and ADTS streams; no runtime shard dependencies.
-- `kino-mp4`: MP4/M4A demuxing and muxing (with `tx3g`/`wvtt` subtitle tracks); no codec dependencies.
-- `kino-mov`: QuickTime `.mov` demuxing and muxing; uses `kino-mp4`.
+- `kino-mp4`: MP4/M4A demuxing (including `tx3g`/`wvtt` subtitle tracks) and audio/video muxing; no codec dependencies.
+- `kino-mov`: QuickTime `.mov` demuxing and muxing (including `tx3g` subtitle tracks); uses `kino-mp4`.
 - `kino-mkv`: Matroska (`.mkv`, `.mka`) and WebM (`.webm`) demuxing and muxing; no shard dependencies.
 - `kino-ts`: MPEG-TS (`.ts`, `.m2ts`) demuxing and muxing; no shard dependencies.
 - `kino-flac`, `kino-mp3`, `kino-wav`, `kino-aiff`: their audio formats.
   WAV and AIFF share `kino-pcm`; AIFF also includes CAF.
 - `kino-vorbis`, `kino-opus`: audio codecs using `kino-ogg`.
-- `kino-h264`, `kino-hevc`, `kino-vp9`, `kino-av1`: video codecs using `kino-hw` for frame interchange/hardware support (VideoToolbox on macOS/iOS, VA-API on Linux, Media Foundation on Windows).
+- `kino-h264`, `kino-hevc`, `kino-vp9`, `kino-vp8`, `kino-mpeg`, `kino-prores`, `kino-av1`: video codecs using `kino-hw` for frame interchange and optional hardware acceleration. Pure-Crystal software decoding is supported for H.264 (Baseline/Main/High CABAC + B-frames), HEVC (Main), VP9 (Profile 0), VP8, MPEG-1/2, and ProRes. Hardware acceleration via `kino-hw` supports Apple VideoToolbox on macOS/iOS (implemented & verified) and Windows Media Foundation via dynamic MFT bindings (unverified at runtime on macOS); Linux VA-API currently reports `decode_supported? == false` pending per-codec slice parameter builders and falls back to software decoding.
 - `kino-srt`, `kino-webvtt`, `kino-ass`, `kino-pgs`: standalone subtitle parsers/decoders (SubRip, WebVTT, ASS/SSA, Blu-ray PGS); no shard dependencies.
 - `Kino::Subtitle` & `Kino::Subtitle::Renderer`: unified subtitle decoding (standalone or container-embedded) and RGBA8 texture generation (CoreText/CoreGraphics on macOS/iOS + pure-Crystal software rasterizer fallback + PGS bitmap compositing).
 
