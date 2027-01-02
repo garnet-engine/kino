@@ -101,7 +101,7 @@ describe "Kino full shard integration" do
     caf_mux = Kino::CAF::Muxer.new(caf_io, Kino::CAF::AudioDescription.pcm(48_000.0, 2_u32, 16_u32, little_endian: true))
     caf_mux.write_packet(sine_pcm_s16le(48_000, 2, 1024))
     caf_mux.finish
-    caf_dec = Kino::Audio::Decoder.new(IO::Memory.new(caf_io.to_slice, writable: false))
+    caf_dec = Kino::Audio::Decoder.new(IO::Memory.new(caf_io.to_slice, false))
     caf_dec.format.should eq(Kino::Audio::Format::CAF)
     caf_pcm = Kino::Audio.decode(caf_io.to_slice)
     caf_pcm.frames.should eq(1024)
@@ -112,7 +112,7 @@ describe "Kino full shard integration" do
     avi_mux.add_audio_track(Kino::AVI::WAVE_FORMAT_PCM, 2_u16, 44_100_u32, 16_u16)
     avi_mux.write_packet(0, sine_pcm_s16le(44_100, 2, 1024))
     avi_mux.finish
-    avi_dec = Kino::Audio::Decoder.new(IO::Memory.new(avi_io.to_slice, writable: false))
+    avi_dec = Kino::Audio::Decoder.new(IO::Memory.new(avi_io.to_slice, false))
     avi_dec.format.should eq(Kino::Audio::Format::AVI)
     avi_pcm = Kino::Audio.decode(avi_io.to_slice)
     avi_pcm.frames.should eq(1024)
@@ -125,9 +125,9 @@ describe "Kino full shard integration" do
     flv_io = IO::Memory.new
     flv_mux = Kino::FLV::Muxer.new(flv_io, has_video: false, has_audio: true)
     flv_mux.write_aac_sequence_header(aac_enc.audio_specific_config, 0_i64)
-    aac_frames.each_with_index { |f, idx| flv_mux.write_aac_packet(f, idx.to_i64 * 23_i64) }
+    aac_frames.each_with_index { |frame, idx| flv_mux.write_aac_packet(frame, idx.to_i64 * 23_i64) }
     flv_mux.finish
-    flv_dec = Kino::Audio::Decoder.new(IO::Memory.new(flv_io.to_slice, writable: false))
+    flv_dec = Kino::Audio::Decoder.new(IO::Memory.new(flv_io.to_slice, false))
     flv_dec.format.should eq(Kino::Audio::Format::FLV)
     flv_pcm = Kino::Audio.decode(flv_io.to_slice)
     flv_pcm.frames.should be > 0
@@ -138,7 +138,7 @@ describe "Kino full shard integration" do
     ts_writer = Kino::TS::Writer.new(ts_io)
     audio_pid = ts_writer.add_track(Kino::TS::StreamType::AAC)
     ts_writer.write_packet(audio_pid, adts_bytes, pts: 0_i64, keyframe: true)
-    ts_dec = Kino::Audio::Decoder.new(IO::Memory.new(ts_io.to_slice, writable: false))
+    ts_dec = Kino::Audio::Decoder.new(IO::Memory.new(ts_io.to_slice, false))
     ts_dec.format.should eq(Kino::Audio::Format::TS)
     ts_pcm = Kino::Audio.decode(ts_io.to_slice)
     ts_pcm.frames.should be > 0
@@ -146,7 +146,7 @@ describe "Kino full shard integration" do
 
   it "auto-detects and decodes MIDI and SID audio via Kino::Audio::Decoder" do
     midi = build_minimal_midi
-    midi_dec = Kino::Audio::Decoder.new(IO::Memory.new(midi, writable: false))
+    midi_dec = Kino::Audio::Decoder.new(IO::Memory.new(midi, false))
     midi_dec.format.should eq(Kino::Audio::Format::MIDI)
     buf = Slice(Float32).new(512 * 2, 0.0_f32)
     midi_dec.read(buf).should be > 0
@@ -163,7 +163,7 @@ describe "Kino full shard integration" do
     IO::ByteFormat::BigEndian.encode(1_u16, sid[16, 2])
     sid[0x7C] = 0x60_u8 # RTS
     sid[0x7D] = 0x60_u8 # RTS
-    sid_dec = Kino::Audio::Decoder.new(IO::Memory.new(sid, writable: false))
+    sid_dec = Kino::Audio::Decoder.new(IO::Memory.new(sid, false))
     sid_dec.format.should eq(Kino::Audio::Format::SID)
     sid_dec.read(buf).should be > 0
   end

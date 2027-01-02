@@ -94,22 +94,19 @@ module Kino
     end
 
     def empty? : Bool
-      @title.nil? && @artist.nil? && @album_artist.nil? && @album.nil? &&
-        @year.nil? && @genre.nil? && @comment.nil? && @composer.nil? &&
+      text_fields_empty? &&
         @track_number.nil? && @track_total.nil? && @disc_number.nil? && @disc_total.nil? &&
         @bpm.nil? && @replay_gain.empty? && @pictures.empty? && @chapters.empty?
     end
 
+    private def text_fields_empty? : Bool
+      @title.nil? && @artist.nil? && @album_artist.nil? && @album.nil? &&
+        @year.nil? && @genre.nil? && @comment.nil? && @composer.nil?
+    end
+
     def merge_fallback(other : Metadata) : Metadata
       Metadata.new(
-        title: @title || other.title,
-        artist: @artist || other.artist,
-        album_artist: @album_artist || other.album_artist,
-        album: @album || other.album,
-        year: @year || other.year,
-        genre: @genre || other.genre,
-        comment: @comment || other.comment,
-        composer: @composer || other.composer,
+        **merged_text(other),
         track_number: @track_number || other.track_number,
         track_total: @track_total || other.track_total,
         disc_number: @disc_number || other.disc_number,
@@ -119,6 +116,19 @@ module Kino
         pictures: @pictures.empty? ? other.pictures : @pictures,
         chapters: @chapters.empty? ? other.chapters : @chapters,
       )
+    end
+
+    private def merged_text(other : Metadata)
+      {
+        title:        @title || other.title,
+        artist:       @artist || other.artist,
+        album_artist: @album_artist || other.album_artist,
+        album:        @album || other.album,
+        year:         @year || other.year,
+        genre:        @genre || other.genre,
+        comment:      @comment || other.comment,
+        composer:     @composer || other.composer,
+      }
     end
 
     # Reads and extracts metadata from a file at *path*.
@@ -148,49 +158,14 @@ module Kino
         return id3_meta
       end
 
-      # 2. Container & codec magic dispatch
       if bytes.size >= 4
-        magic4 = String.new(bytes[0, 4])
-        case magic4
-        when "fLaC"
-          return read_flac(bytes)
-        when "OggS"
-          return read_ogg(bytes)
-        when "caff"
-          return read_caf(bytes)
-        when "RIFF"
-          if bytes.size >= 12
-            form = String.new(bytes[8, 4])
-            return read_avi(bytes) if form == "AVI "
-            return read_wav(bytes) if form == "WAVE"
-          end
-        when "FORM"
-          if bytes.size >= 12 && {"AIFF", "AIFC"}.includes?(String.new(bytes[8, 4]))
-            return read_aiff(bytes)
-          end
-        when "IMPM"
-          return read_it(bytes)
-        when "MThd"
-          return read_midi(bytes)
-        when "Vgm "
-          return read_vgm(bytes)
-        when "PSID", "RSID"
-          return read_sid(bytes)
-        when "NSFE"
-          return read_nsf(bytes)
+        if metadata = read_fourcc(bytes, String.new(bytes[0, 4]))
+          return metadata
         end
       end
-
-      return read_mkv(bytes) if ebml_magic?(bytes)
-      return read_asf(bytes) if asf_magic?(bytes)
-      return read_flv(bytes) if flv_magic?(bytes)
-      return read_mp4(bytes) if mp4_or_mov_magic?(bytes)
-      return read_xm(bytes) if xm_magic?(bytes)
-      return read_s3m(bytes) if s3m_magic?(bytes)
-      return read_spc(bytes) if spc_magic?(bytes)
-      return read_nsf(bytes) if nsf_magic?(bytes)
-      return read_vgm(bytes) if gzip_vgm_magic?(bytes)
-      return read_mod(bytes) if mod_magic?(bytes)
+      if other = read_other_formats(bytes)
+        return other
+      end
 
       # Fallback: check for ID3v1 trailer (e.g. raw MP3 without ID3v2 header)
       if tag = ID3.parse(bytes)
@@ -205,6 +180,53 @@ module Kino
     # =========================================================================
     # Magic helpers
     # =========================================================================
+
+    private def self.read_fourcc(bytes, magic4) : Metadata?
+      case magic4
+      when "fLaC"
+        read_flac(bytes)
+      when "OggS"
+        read_ogg(bytes)
+      when "caff"
+        read_caf(bytes)
+      when "RIFF", "FORM"
+        read_chunked(bytes, magic4)
+      when "IMPM"
+        read_it(bytes)
+      when "MThd"
+        read_midi(bytes)
+      when "Vgm "
+        read_vgm(bytes)
+      when "PSID", "RSID"
+        read_sid(bytes)
+      when "NSFE"
+        read_nsf(bytes)
+      end
+    end
+
+    private def self.read_chunked(bytes, magic4) : Metadata?
+      return if bytes.size < 12
+      form = String.new(bytes[8, 4])
+      if magic4 == "RIFF"
+        return read_avi(bytes) if form == "AVI "
+        read_wav(bytes) if form == "WAVE"
+      elsif {"AIFF", "AIFC"}.includes?(form)
+        read_aiff(bytes)
+      end
+    end
+
+    private def self.read_other_formats(bytes) : Metadata?
+      return read_mkv(bytes) if ebml_magic?(bytes)
+      return read_asf(bytes) if asf_magic?(bytes)
+      return read_flv(bytes) if flv_magic?(bytes)
+      return read_mp4(bytes) if mp4_or_mov_magic?(bytes)
+      return read_xm(bytes) if xm_magic?(bytes)
+      return read_s3m(bytes) if s3m_magic?(bytes)
+      return read_spc(bytes) if spc_magic?(bytes)
+      return read_nsf(bytes) if nsf_magic?(bytes)
+      return read_vgm(bytes) if gzip_vgm_magic?(bytes)
+      read_mod(bytes) if mod_magic?(bytes)
+    end
 
     private def self.ebml_magic?(b : Bytes) : Bool
       b.size >= 4 && b[0] == 0x1A_u8 && b[1] == 0x45_u8 && b[2] == 0xDF_u8 && b[3] == 0xA3_u8
@@ -243,9 +265,9 @@ module Kino
 
     private def self.gzip_vgm_magic?(b : Bytes) : Bool
       return false unless b.size >= 18 && b[0] == 0x1F_u8 && b[1] == 0x8B_u8
-      Compress::Gzip::Reader.open(IO::Memory.new(b, writable: false)) do |gz|
+      Compress::Gzip::Reader.open(IO::Memory.new(b, false)) do |reader|
         hdr = Bytes.new(4)
-        n = gz.read(hdr)
+        n = reader.read(hdr)
         n == 4 && String.new(hdr) == "Vgm "
       end
     rescue
@@ -426,7 +448,7 @@ module Kino
     end
 
     private def self.read_ogg(bytes : Bytes) : Metadata
-      reader = Ogg::Reader.new(IO::Memory.new(bytes, writable: false))
+      reader = Ogg::Reader.new(IO::Memory.new(bytes, false))
       pkt0 = reader.read_packet
       return new unless pkt0
       pkt1 = reader.read_packet
@@ -484,25 +506,25 @@ module Kino
     end
 
     private def self.parse_flac_picture(data : Bytes) : Picture?
-      return nil if data.size < 32
+      return if data.size < 32
       be = IO::ByteFormat::BigEndian
       pos = 0
       pic_type_id = be.decode(UInt32, data[pos, 4])
       pos += 4
       mime_len = be.decode(UInt32, data[pos, 4]).to_i32
       pos += 4
-      return nil if mime_len < 0 || pos + mime_len + 4 > data.size
+      return if mime_len < 0 || pos + mime_len + 4 > data.size
       mime = String.new(data[pos, mime_len])
       pos += mime_len
       desc_len = be.decode(UInt32, data[pos, 4]).to_i32
       pos += 4
-      return nil if desc_len < 0 || pos + desc_len + 20 > data.size
+      return if desc_len < 0 || pos + desc_len + 20 > data.size
       desc = String.new(data[pos, desc_len])
       pos += desc_len
       pos += 16 # width, height, depth, colors
       img_len = be.decode(UInt32, data[pos, 4]).to_i32
       pos += 4
-      return nil if img_len < 0 || pos + img_len > data.size
+      return if img_len < 0 || pos + img_len > data.size
       img_data = data[pos, img_len].dup
       pic_type = ID3::PictureType.from_byte(pic_type_id.to_u8).to_s.underscore
       Picture.new(mime_type: mime, picture_type: pic_type, description: desc, data: img_data)
@@ -544,27 +566,7 @@ module Kino
     # MP4 / MOV (moov -> udta -> meta -> ilst / covr, and udta -> chpl)
     # =========================================================================
 
-    private def self.read_mp4(bytes : Bytes) : Metadata
-      title : String? = nil
-      artist : String? = nil
-      album_artist : String? = nil
-      album : String? = nil
-      year : String? = nil
-      genre : String? = nil
-      comment : String? = nil
-      composer : String? = nil
-      track_number : Int32? = nil
-      track_total : Int32? = nil
-      disc_number : Int32? = nil
-      disc_total : Int32? = nil
-      bpm : Int32? = nil
-      rg_track_gain : Float64? = nil
-      rg_track_peak : Float64? = nil
-      rg_album_gain : Float64? = nil
-      rg_album_peak : Float64? = nil
-      pictures = [] of Picture
-      chapters = [] of Chapter
-
+    private def self.each_mp4_item(bytes, chapters, &)
       each_mp4_box(bytes) do |box_type, box_data|
         next unless box_type == 0x6D6F6F76_u32 # "moov"
         each_mp4_box(box_data) do |moov_child, moov_data|
@@ -575,64 +577,7 @@ module Kino
               each_mp4_box(meta_body) do |meta_child, meta_data|
                 next unless meta_child == 0x696C7374_u32 # "ilst"
                 each_mp4_box(meta_data) do |atom_type, atom_data|
-                  if atom_type == 0x2D2D2D2D_u32 # "----"
-                    name, val = parse_mp4_freeform_atom(atom_data)
-                    if name && val
-                      case name.downcase
-                      when "replaygain_track_gain" then rg_track_gain = parse_db(val)
-                      when "replaygain_track_peak" then rg_track_peak = val.strip.to_f64?
-                      when "replaygain_album_gain" then rg_album_gain = parse_db(val)
-                      when "replaygain_album_peak" then rg_album_peak = val.strip.to_f64?
-                      end
-                    end
-                  else
-                    parse_mp4_data_atoms(atom_data) do |data_type, payload|
-                      case atom_type
-                      when 0xA96E616D_u32 then title = non_empty(String.new(payload))        # ©nam
-                      when 0xA9415254_u32 then artist = non_empty(String.new(payload))       # ©ART
-                      when 0x61415254_u32 then album_artist = non_empty(String.new(payload)) # aART
-                      when 0xA9616C62_u32 then album = non_empty(String.new(payload))        # ©alb
-                      when 0xA9646179_u32 then year = non_empty(String.new(payload))         # ©day
-                      when 0xA967656E_u32 then genre = non_empty(String.new(payload))        # ©gen
-                      when 0x676E7265_u32                                                    # gnre
-                        if payload.size >= 2
-                          idx = IO::ByteFormat::BigEndian.decode(UInt16, payload[0, 2]).to_i32 - 1
-                          genre ||= ID3::Genres.name_for(idx)
-                        end
-                      when 0xA9636D74_u32 then comment = non_empty(String.new(payload))  # ©cmt
-                      when 0xA9777274_u32 then composer = non_empty(String.new(payload)) # ©wrt
-                      when 0x74726B6E_u32                                                # trkn
-                        if payload.size >= 6
-                          be = IO::ByteFormat::BigEndian
-                          n = be.decode(UInt16, payload[2, 2]).to_i32
-                          t = be.decode(UInt16, payload[4, 2]).to_i32
-                          track_number = n if n > 0
-                          track_total = t if t > 0
-                        end
-                      when 0x6469736B_u32 # disk
-                        if payload.size >= 6
-                          be = IO::ByteFormat::BigEndian
-                          n = be.decode(UInt16, payload[2, 2]).to_i32
-                          t = be.decode(UInt16, payload[4, 2]).to_i32
-                          disc_number = n if n > 0
-                          disc_total = t if t > 0
-                        end
-                      when 0x746D706F_u32 # tmpo
-                        if payload.size >= 2
-                          val = IO::ByteFormat::BigEndian.decode(UInt16, payload[0, 2]).to_i32
-                          bpm = val if val > 0
-                        end
-                      when 0x636F7672_u32 # covr
-                        mime = case data_type
-                               when 13_u32 then "image/jpeg"
-                               when 14_u32 then "image/png"
-                               when 27_u32 then "image/bmp"
-                               else             detect_image_mime(payload)
-                               end
-                        pictures << Picture.new(mime_type: mime, picture_type: "front_cover", data: payload.dup)
-                      end
-                    end
-                  end
+                  yield atom_type, atom_data
                 end
               end
             elsif udta_child == 0x6368706C_u32 # "chpl"
@@ -641,25 +586,93 @@ module Kino
           end
         end
       end
+    end
 
+    private def self.read_mp4(bytes : Bytes) : Metadata
+      tags = {} of UInt32 => String?
+      numbers = {} of Symbol => Int32
+      gains = {} of String => Float64?
+      pictures = [] of Picture
+      chapters = [] of Chapter
+      each_mp4_item(bytes, chapters) do |atom_type, atom_data|
+        if atom_type == 0x2D2D2D2D_u32 # "----"
+          read_mp4_gain(atom_data, gains)
+        else
+          parse_mp4_data_atoms(atom_data) do |data_type, payload|
+            read_mp4_value(atom_type, data_type, payload, tags, numbers, pictures)
+          end
+        end
+      end
       Metadata.new(
-        title: title,
-        artist: artist,
-        album_artist: album_artist,
-        album: album,
-        year: year,
-        genre: genre,
-        comment: comment,
-        composer: composer,
-        track_number: track_number,
-        track_total: track_total,
-        disc_number: disc_number,
-        disc_total: disc_total,
-        bpm: bpm,
-        replay_gain: ReplayGain.new(rg_track_gain, rg_track_peak, rg_album_gain, rg_album_peak),
+        title: tags[0xA96E616D_u32]?,
+        artist: tags[0xA9415254_u32]?,
+        album_artist: tags[0x61415254_u32]?,
+        album: tags[0xA9616C62_u32]?,
+        year: tags[0xA9646179_u32]?,
+        genre: tags[0xA967656E_u32]?,
+        comment: tags[0xA9636D74_u32]?,
+        composer: tags[0xA9777274_u32]?,
+        track_number: numbers[:track_number]?,
+        track_total: numbers[:track_total]?,
+        disc_number: numbers[:disc_number]?,
+        disc_total: numbers[:disc_total]?,
+        bpm: numbers[:bpm]?,
+        replay_gain: ReplayGain.new(gains["replaygain_track_gain"]?, gains["replaygain_track_peak"]?,
+          gains["replaygain_album_gain"]?, gains["replaygain_album_peak"]?),
         pictures: pictures,
         chapters: chapters,
       )
+    end
+
+    private def self.read_mp4_gain(data, gains)
+      name, value = parse_mp4_freeform_atom(data)
+      return unless name && value
+      key = name.downcase
+      case key
+      when "replaygain_track_gain", "replaygain_album_gain" then gains[key] = parse_db(value)
+      when "replaygain_track_peak", "replaygain_album_peak" then gains[key] = value.strip.to_f64?
+      end
+    end
+
+    private def self.read_mp4_value(atom, data_type, payload, tags, numbers, pictures)
+      be = IO::ByteFormat::BigEndian
+      case atom
+      when 0xA96E616D_u32, 0xA9415254_u32, 0x61415254_u32, 0xA9616C62_u32,
+           0xA9646179_u32, 0xA967656E_u32, 0xA9636D74_u32, 0xA9777274_u32
+        tags[atom] = non_empty(String.new(payload))
+      when 0x676E7265_u32 # gnre
+        return if payload.size < 2
+        index = be.decode(UInt16, payload[0, 2]).to_i32 - 1
+        tags[0xA967656E_u32] ||= ID3::Genres.name_for(index)
+      when 0x74726B6E_u32, 0x6469736B_u32 # trkn, disk
+        read_mp4_index(atom, payload, numbers)
+      when 0x746D706F_u32 # tmpo
+        return if payload.size < 2
+        tempo = be.decode(UInt16, payload[0, 2]).to_i32
+        numbers[:bpm] = tempo if tempo > 0
+      when 0x636F7672_u32 # covr
+        pictures << mp4_picture(data_type, payload)
+      end
+    end
+
+    private def self.read_mp4_index(atom, payload, numbers)
+      be = IO::ByteFormat::BigEndian
+      return if payload.size < 6
+      number = be.decode(UInt16, payload[2, 2]).to_i32
+      total = be.decode(UInt16, payload[4, 2]).to_i32
+      is_track = atom == 0x74726B6E_u32
+      numbers[is_track ? :track_number : :disc_number] = number if number > 0
+      numbers[is_track ? :track_total : :disc_total] = total if total > 0
+    end
+
+    private def self.mp4_picture(data_type, payload)
+      mime = case data_type
+             when 13_u32 then "image/jpeg"
+             when 14_u32 then "image/png"
+             when 27_u32 then "image/bmp"
+             else             detect_image_mime(payload)
+             end
+      Picture.new(mime_type: mime, picture_type: "front_cover", data: payload.dup)
     end
 
     private def self.each_mp4_box(data : Bytes, & : UInt32, Bytes ->) : Nil
@@ -919,12 +932,12 @@ module Kino
     # =========================================================================
 
     private def self.read_avi(bytes : Bytes) : Metadata
-      demuxer = AVI::Demuxer.new(IO::Memory.new(bytes, writable: false))
+      demuxer = AVI::Demuxer.new(IO::Memory.new(bytes, false))
       from_riff_info(demuxer.metadata)
     end
 
     private def self.read_caf(bytes : Bytes) : Metadata
-      demuxer = CAF::Demuxer.new(IO::Memory.new(bytes, writable: false))
+      demuxer = CAF::Demuxer.new(IO::Memory.new(bytes, false))
       m = {} of String => String
       demuxer.metadata.each { |k, v| m[k.downcase] = v }
       track_num, track_tot = parse_pair(m["track number"]? || m["track"]?)
@@ -944,7 +957,7 @@ module Kino
     end
 
     private def self.read_asf(bytes : Bytes) : Metadata
-      demuxer = ASF::Demuxer.new(IO::Memory.new(bytes, writable: false))
+      demuxer = ASF::Demuxer.new(IO::Memory.new(bytes, false))
       cd = demuxer.content_description
       ext = demuxer.extended_metadata
 
@@ -953,7 +966,6 @@ module Kino
           case v
           when String                 then non_empty(v)
           when UInt16, UInt32, UInt64 then v.to_s
-          else                             nil
           end
         end
       }
@@ -975,7 +987,7 @@ module Kino
     end
 
     private def self.read_flv(bytes : Bytes) : Metadata
-      demuxer = FLV::Demuxer.new(IO::Memory.new(bytes, writable: false))
+      demuxer = FLV::Demuxer.new(IO::Memory.new(bytes, false))
       m = demuxer.metadata
       str = ->(key : String) : String? {
         if v = m[key]?
@@ -1023,7 +1035,7 @@ module Kino
 
     private def self.read_vgm(bytes : Bytes) : Metadata
       raw = if bytes.size >= 2 && bytes[0] == 0x1F_u8 && bytes[1] == 0x8B_u8
-              Compress::Gzip::Reader.open(IO::Memory.new(bytes, writable: false), &.getb_to_end)
+              Compress::Gzip::Reader.open(IO::Memory.new(bytes, false), &.getb_to_end)
             else
               bytes
             end
@@ -1072,7 +1084,7 @@ module Kino
     # =========================================================================
 
     private def self.non_empty(value : String?) : String?
-      return nil unless value
+      return unless value
       stripped = value.strip
       stripped.empty? ? nil : stripped
     end
@@ -1086,7 +1098,7 @@ module Kino
     end
 
     private def self.parse_db(value : String?) : Float64?
-      return nil unless value
+      return unless value
       cleaned = value.strip.sub(/\s*dB\z/i, "")
       cleaned.to_f64?
     end

@@ -162,38 +162,7 @@ module Kino::Video
     def seek(seconds : Float64) : Bool
       raise Error.new("Video decoder is closed") if @closed
       target = seconds < 0.0 ? 0.0 : seconds
-      sought = case @container
-               in .mp4?
-                 reader = @mp4_reader
-                 track = @mp4_track
-                 return false unless reader && track
-                 target_ts = (target * @timescale.to_f64).round.to_i64
-                 reader.seek(track.id, target_ts)
-               in .mkv?
-                 reader = @mkv_reader
-                 return false unless reader
-                 reader.seek(target)
-               in .ts?
-                 reader = @ts_reader
-                 return false unless reader
-                 reader.seek(target)
-               in .avi?
-                 demuxer = @avi_demuxer
-                 return false unless demuxer && demuxer.seekable?
-                 demuxer.seek(target, keyframe: true)
-                 true
-               in .flv?
-                 demuxer = @flv_demuxer
-                 return false unless demuxer && demuxer.seekable?
-                 demuxer.seek(target)
-                 true
-               in .asf?
-                 demuxer = @asf_demuxer
-                 return false unless demuxer && demuxer.seekable?
-                 demuxer.seek(target)
-                 true
-               end
-      return false unless sought
+      return false unless seek_container(target)
 
       @buffered_frames.clear
       @h264.try(&.reset)
@@ -493,7 +462,7 @@ module Kino::Video
       if @mode.mpeg2? && !@mpeg2_flushed
         @mpeg2_flushed = true
         if mpeg2 = @mpeg2
-          mpeg2.flush { |f| @buffered_frames.push(update_dimensions(f)) }
+          mpeg2.flush { |decoded| @buffered_frames.push(update_dimensions(decoded)) }
           return @buffered_frames.shift?
         end
       end
@@ -600,6 +569,34 @@ module Kino::Video
       frame
     end
 
+    private def seek_demuxer(demuxer, &)
+      return false unless demuxer && demuxer.seekable?
+      yield demuxer
+      true
+    end
+
+    private def seek_container(target) : Bool
+      case @container
+      in .mp4?
+        reader = @mp4_reader
+        track = @mp4_track
+        return false unless reader && track
+        target_ts = (target * @timescale.to_f64).round.to_i64
+        reader.seek(track.id, target_ts)
+      in .mkv?
+        reader = @mkv_reader
+        return false unless reader
+        reader.seek(target)
+      in .ts?
+        reader = @ts_reader
+        return false unless reader
+        reader.seek(target)
+      in .avi? then seek_demuxer(@avi_demuxer) { |reader| reader.seek(target, keyframe: true) }
+      in .flv? then seek_demuxer(@flv_demuxer, &.seek(target))
+      in .asf? then seek_demuxer(@asf_demuxer, &.seek(target))
+      end
+    end
+
     private def decode_sample_payload(
       data : Bytes,
       pts : Float64,
@@ -637,17 +634,7 @@ module Kino::Video
         return unless av1
         av1.decode_packet(data, pts: pts, duration: duration, index: index, keyframe: keyframe)
       in .mpeg2?
-        mpeg2 = @mpeg2
-        return unless mpeg2
-        first_frame : Frame? = nil
-        mpeg2.feed(data) do |f|
-          if first_frame.nil?
-            first_frame = f
-          else
-            @buffered_frames.push(f)
-          end
-        end
-        first_frame
+        decode_mpeg2_payload(data)
       in .pro_res?
         if hw = @prores_hw
           hw.decode_sample(data, pts: pts, duration: duration, index: index, keyframe: true)
@@ -659,6 +646,20 @@ module Kino::Video
         return if data.size < expected
         Frame.from_rgba(data[0, expected], @width, @height, pts: pts, duration: duration, index: index, keyframe: true)
       end
+    end
+
+    private def decode_mpeg2_payload(data) : Frame?
+      mpeg2 = @mpeg2
+      return unless mpeg2
+      first_frame : Frame? = nil
+      mpeg2.feed(data) do |decoded|
+        if first_frame.nil?
+          first_frame = decoded
+        else
+          @buffered_frames.push(decoded)
+        end
+      end
+      first_frame
     end
 
     private def decode_h264_annex_b(

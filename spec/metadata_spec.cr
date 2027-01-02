@@ -69,9 +69,9 @@ private def build_vorbis_comment_payload(vendor : String, comments : Array(Strin
   le.encode(vendor.bytesize.to_u32, io)
   io.write(vendor.to_slice)
   le.encode(comments.size.to_u32, io)
-  comments.each do |c|
-    le.encode(c.bytesize.to_u32, io)
-    io.write(c.to_slice)
+  comments.each do |comment|
+    le.encode(comment.bytesize.to_u32, io)
+    io.write(comment.to_slice)
   end
   io.to_slice
 end
@@ -96,7 +96,7 @@ end
 private def utf16le_z(str : String) : Bytes
   le = IO::ByteFormat::LittleEndian
   io = IO::Memory.new
-  str.each_char { |c| le.encode(c.ord.to_u16, io) }
+  str.each_char { |char| le.encode(char.ord.to_u16, io) }
   le.encode(0_u16, io)
   io.to_slice
 end
@@ -227,6 +227,13 @@ describe Kino::Metadata do
     ilst_body.write(mp4_ilst_text(Bytes[0xA9, 'n'.ord, 'a'.ord, 'm'.ord], "MP4 Movie"))
     ilst_body.write(mp4_ilst_text(Bytes[0xA9, 'A'.ord, 'R'.ord, 'T'.ord], "Director"))
     ilst_body.write(mp4_ilst_text(Bytes[0xA9, 'a'.ord, 'l'.ord, 'b'.ord], "Box Set"))
+    ilst_body.write(mp4_box("trkn", mp4_box("data", Bytes[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 12])))
+    ilst_body.write(mp4_box("disk", mp4_box("data", Bytes[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 2])))
+    ilst_body.write(mp4_box("tmpo", mp4_box("data", Bytes[0, 0, 0, 21, 0, 0, 0, 0, 0, 120])))
+    freeform = IO::Memory.new
+    freeform.write(mp4_box("name", "\0\0\0\0REPLAYGAIN_TRACK_GAIN".to_slice))
+    freeform.write(mp4_box("data", "\0\0\0\1\0\0\0\0-4.25 dB".to_slice))
+    ilst_body.write(mp4_box("----", freeform.to_slice))
     ilst_body.write(mp4_box("covr", mp4_box("data", covr_data.to_slice)))
 
     meta_body = IO::Memory.new
@@ -255,6 +262,12 @@ describe Kino::Metadata do
     meta.title.should eq("MP4 Movie")
     meta.artist.should eq("Director")
     meta.album.should eq("Box Set")
+    meta.track_number.should eq(3)
+    meta.track_total.should eq(12)
+    meta.disc_number.should eq(1)
+    meta.disc_total.should eq(2)
+    meta.bpm.should eq(120)
+    meta.replay_gain.track_gain_db.should eq(-4.25)
     meta.pictures.size.should eq(1)
     meta.pictures[0].mime_type.should eq("image/png")
     meta.chapters.size.should eq(2)
@@ -267,30 +280,30 @@ describe Kino::Metadata do
   it "extracts MKV Tags, Chapters, and Attachments" do
     ebml_hdr = ebml_el(Bytes[0x1A, 0x45, 0xDF, 0xA3], Bytes[0x42, 0x86, 0x81, 0x01])
 
-    st_title = ebml_el(Bytes[0x67, 0xC8], IO::Memory.new.tap { |m|
-      m.write(ebml_el(Bytes[0x45, 0xA3], "TITLE".to_slice))
-      m.write(ebml_el(Bytes[0x44, 0x87], "MKV Film".to_slice))
-    }.to_slice)
-    st_artist = ebml_el(Bytes[0x67, 0xC8], IO::Memory.new.tap { |m|
-      m.write(ebml_el(Bytes[0x45, 0xA3], "ARTIST".to_slice))
-      m.write(ebml_el(Bytes[0x44, 0x87], "Matroska Studio".to_slice))
-    }.to_slice)
-    tags = ebml_el(Bytes[0x12, 0x54, 0xC3, 0x67], ebml_el(Bytes[0x73, 0x73], IO::Memory.new.tap { |m|
-      m.write(st_title)
-      m.write(st_artist)
-    }.to_slice))
+    st_title = ebml_el(Bytes[0x67, 0xC8], IO::Memory.new.tap do |buffer|
+      buffer.write(ebml_el(Bytes[0x45, 0xA3], "TITLE".to_slice))
+      buffer.write(ebml_el(Bytes[0x44, 0x87], "MKV Film".to_slice))
+    end.to_slice)
+    st_artist = ebml_el(Bytes[0x67, 0xC8], IO::Memory.new.tap do |buffer|
+      buffer.write(ebml_el(Bytes[0x45, 0xA3], "ARTIST".to_slice))
+      buffer.write(ebml_el(Bytes[0x44, 0x87], "Matroska Studio".to_slice))
+    end.to_slice)
+    tags = ebml_el(Bytes[0x12, 0x54, 0xC3, 0x67], ebml_el(Bytes[0x73, 0x73], IO::Memory.new.tap do |buffer|
+      buffer.write(st_title)
+      buffer.write(st_artist)
+    end.to_slice))
 
-    ch_atom = ebml_el(Bytes[0xB6], IO::Memory.new.tap { |m|
-      m.write(ebml_el(Bytes[0x91], Bytes[0x3B, 0x9A, 0xCA, 0x00])) # 1_000_000_000 ns = 1.0s
-      m.write(ebml_el(Bytes[0x80], ebml_el(Bytes[0x85], "Act I".to_slice)))
-    }.to_slice)
+    ch_atom = ebml_el(Bytes[0xB6], IO::Memory.new.tap do |buffer|
+      buffer.write(ebml_el(Bytes[0x91], Bytes[0x3B, 0x9A, 0xCA, 0x00])) # 1_000_000_000 ns = 1.0s
+      buffer.write(ebml_el(Bytes[0x80], ebml_el(Bytes[0x85], "Act I".to_slice)))
+    end.to_slice)
     chapters = ebml_el(Bytes[0x10, 0x43, 0xA7, 0x70], ebml_el(Bytes[0x45, 0xB9], ch_atom))
 
-    af = ebml_el(Bytes[0x61, 0xA7], IO::Memory.new.tap { |m|
-      m.write(ebml_el(Bytes[0x46, 0x6E], "cover.png".to_slice))
-      m.write(ebml_el(Bytes[0x46, 0x60], "image/png".to_slice))
-      m.write(ebml_el(Bytes[0x46, 0x5C], Bytes[0x89, 0x50, 0x4E, 0x47]))
-    }.to_slice)
+    af = ebml_el(Bytes[0x61, 0xA7], IO::Memory.new.tap do |buffer|
+      buffer.write(ebml_el(Bytes[0x46, 0x6E], "cover.png".to_slice))
+      buffer.write(ebml_el(Bytes[0x46, 0x60], "image/png".to_slice))
+      buffer.write(ebml_el(Bytes[0x46, 0x5C], Bytes[0x89, 0x50, 0x4E, 0x47]))
+    end.to_slice)
     attachments = ebml_el(Bytes[0x19, 0x41, 0xA4, 0x69], af)
 
     seg_body = IO::Memory.new
