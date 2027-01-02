@@ -137,29 +137,41 @@ module Kino::Audio
       in .raw_pcm?
         # Ready to decode directly from CAF packets
       in .alac?
-        dec = ALAC::Decoder.new(@demuxer.magic_cookie)
+        dec = ALAC::Decoder.new(@demuxer.codec_config)
         @alac = dec
         @sample_rate = dec.sample_rate
         @channels = dec.channels
       in .aac?
-        cookie = @demuxer.magic_cookie
+        cookie = @demuxer.codec_config
         aac = cookie.empty? ? AAC::FrameDecoder.new(@sample_rate, @channels) : AAC::FrameDecoder.new(cookie)
         @aac = aac
         @sample_rate = aac.sample_rate
         @channels = aac.channels
-        @pcm_buf = Slice(Float32).new(AAC::FrameDecoder::FRAME_SAMPLES * @channels)
+        @pcm_buf = Slice(Float32).new(aac.frame_samples * @channels)
       in .flac?
-        cookie = @demuxer.magic_cookie
+        cookie = @demuxer.codec_config
+        demuxer = @demuxer
+        first_pkt : Bytes? = nil
         hdr = if cookie.size >= 4 && String.new(cookie[0, 4]) == "fLaC"
                 cookie
-              else
+              elsif !cookie.empty?
                 io = IO::Memory.new
                 io.write("fLaC".to_slice)
                 io.write(cookie)
                 io.to_slice
+              else
+                first_pkt = demuxer.next_packet.try(&.data)
+                build_synthetic_flac_header(first_pkt)
               end
-        demuxer = @demuxer
-        stream = CallbackPacketStreamIO.new(hdr) { demuxer.next_packet.try(&.data) }
+        header_buf = if fp = first_pkt
+                       io = IO::Memory.new(hdr.size + fp.size)
+                       io.write(hdr)
+                       io.write(fp)
+                       io.to_slice
+                     else
+                       hdr
+                     end
+        stream = CallbackPacketStreamIO.new(header_buf) { demuxer.next_packet.try(&.data) }
         dec = FLAC::Decoder.new(stream)
         @sub_decoder = dec
         @sample_rate = dec.sample_rate
@@ -186,6 +198,46 @@ module Kino::Audio
         @sample_rate = dec.sample_rate
         @channels = dec.channels
       end
+    end
+
+    private def build_synthetic_flac_header(first_pkt : Bytes?) : Bytes
+      bps = @demuxer.description.bits_per_channel.to_i32
+      if bps <= 0 && (pkt = first_pkt) && pkt.size >= 4 && pkt[0] == 0xFF_u8 && (pkt[1] & 0xFC_u8) == 0xF8_u8
+        bps = case (pkt[3] >> 1) & 0x07_u8
+              when 1 then 8
+              when 2 then 12
+              when 4 then 16
+              when 5 then 20
+              when 6 then 24
+              when 7 then 32
+              else        16
+              end
+      end
+      bps = 16 if bps <= 0
+
+      io = IO::Memory.new(42)
+      be = IO::ByteFormat::BigEndian
+      io.write("fLaC".to_slice)
+      # Last-metadata-block flag (0x80) | STREAMINFO (0), length = 34
+      io.write_byte(0x80_u8)
+      io.write_byte(0x00_u8)
+      io.write_byte(0x00_u8)
+      io.write_byte(34_u8)
+      # min_block_size = 16, max_block_size = 65535
+      io.write_bytes(16_u16, be)
+      io.write_bytes(65535_u16, be)
+      # min_frame_size = 0 (3 bytes), max_frame_size = 0 (3 bytes)
+      6.times { io.write_byte(0_u8) }
+      # 20-bit sample_rate | 3-bit (channels - 1) | 5-bit (bps - 1) | 36-bit total_samples
+      sr = @sample_rate.to_u64 & 0xFFFFF_u64
+      ch = (Math.max(1, @channels) - 1).to_u64 & 0x7_u64
+      bp = (bps - 1).to_u64 & 0x1F_u64
+      total = Math.max(0_i64, @demuxer.total_frames).to_u64 & 0xF_FFFF_FFFF_u64
+      packed = (sr << 44) | (ch << 41) | (bp << 36) | total
+      io.write_bytes(packed, be)
+      # 16-byte MD5 signature (zeroed)
+      16.times { io.write_byte(0_u8) }
+      io.to_slice
     end
 
     private def build_opus_head : Bytes
@@ -219,8 +271,9 @@ module Kino::Audio
         end
       when Mode::AAC
         if aac = @aac
-          aac.decode_frame(pkt.data, @pcm_buf)
-          @pcm_frames = AAC::FrameDecoder::FRAME_SAMPLES
+          @pcm_buf = aac.decode_frame(pkt.data, @pcm_buf)
+          @sample_rate = aac.sample_rate
+          @pcm_frames = aac.frame_samples
           @pcm_cursor = 0
           true
         else
@@ -408,7 +461,7 @@ module Kino::Audio
         @aac = aac
         @sample_rate = aac.sample_rate
         @channels = aac.channels
-        @pcm_buf = Slice(Float32).new(AAC::FrameDecoder::FRAME_SAMPLES * @channels)
+        @pcm_buf = Slice(Float32).new(aac.frame_samples * @channels)
       in .mp3?
         stream = CallbackPacketStreamIO.new(Bytes.empty) { next_track_packet }
         dec = MP3::Decoder.new(stream)
@@ -449,8 +502,9 @@ module Kino::Audio
       case @mode
       when Mode::AAC
         if aac = @aac
-          aac.decode_frame(data, @pcm_buf)
-          @pcm_frames = AAC::FrameDecoder::FRAME_SAMPLES
+          @pcm_buf = aac.decode_frame(data, @pcm_buf)
+          @sample_rate = aac.sample_rate
+          @pcm_frames = aac.frame_samples
           @pcm_cursor = 0
           true
         else
@@ -598,7 +652,7 @@ module Kino::Audio
         @aac = aac
         @sample_rate = aac.sample_rate
         @channels = aac.channels
-        @pcm_buf = Slice(Float32).new(AAC::FrameDecoder::FRAME_SAMPLES * @channels)
+        @pcm_buf = Slice(Float32).new(aac.frame_samples * @channels)
       in .mp3?
         stream = CallbackPacketStreamIO.new(Bytes.empty) { next_audio_packet }
         dec = MP3::Decoder.new(stream)
@@ -617,8 +671,9 @@ module Kino::Audio
       case @mode
       when Mode::AAC
         if aac = @aac
-          aac.decode_frame(data, @pcm_buf)
-          @pcm_frames = AAC::FrameDecoder::FRAME_SAMPLES
+          @pcm_buf = aac.decode_frame(data, @pcm_buf)
+          @sample_rate = aac.sample_rate
+          @pcm_frames = aac.frame_samples
           @pcm_cursor = 0
           true
         else
@@ -773,7 +828,7 @@ module Kino::Audio
         @aac = aac
         @sample_rate = aac.sample_rate
         @channels = aac.channels
-        @pcm_buf = Slice(Float32).new(AAC::FrameDecoder::FRAME_SAMPLES * @channels)
+        @pcm_buf = Slice(Float32).new(aac.frame_samples * @channels)
       in .mp3?
         stream = CallbackPacketStreamIO.new(Bytes.empty) { next_track_packet }
         dec = MP3::Decoder.new(stream)
@@ -802,8 +857,9 @@ module Kino::Audio
       case @mode
       when Mode::AAC
         if aac = @aac
-          aac.decode_frame(data, @pcm_buf)
-          @pcm_frames = AAC::FrameDecoder::FRAME_SAMPLES
+          @pcm_buf = aac.decode_frame(data, @pcm_buf)
+          @sample_rate = aac.sample_rate
+          @pcm_frames = aac.frame_samples
           @pcm_cursor = 0
           true
         else
@@ -859,6 +915,7 @@ module Kino::Audio
   class TSAudioDecoder
     private enum Mode
       AAC
+      AACLATM
       MP3
       AC3
       DTS
@@ -869,7 +926,7 @@ module Kino::Audio
     getter channels : Int32 = 2
     getter current_frame : Int64 = 0_i64
 
-    alias SubDecoder = AAC::ADTSDecoder | MP3::Decoder | AC3::Decoder | DTS::Decoder | TrueHD::Decoder
+    alias SubDecoder = AAC::ADTSDecoder | AAC::LATMDecoder | MP3::Decoder | AC3::Decoder | DTS::Decoder | TrueHD::Decoder
 
     @reader : TS::Reader
     @track : TS::Track
@@ -905,11 +962,12 @@ module Kino::Audio
 
     private def resolve_mode(codec : String) : Mode
       case codec
-      when "aac", "aac_latm" then Mode::AAC
-      when "mp3"             then Mode::MP3
-      when "ac3", "eac3"     then Mode::AC3
-      when "dts"             then Mode::DTS
-      when "truehd", "mlp"   then Mode::TrueHD
+      when "aac"           then Mode::AAC
+      when "aac_latm"      then Mode::AACLATM
+      when "mp3"           then Mode::MP3
+      when "ac3", "eac3"   then Mode::AC3
+      when "dts"           then Mode::DTS
+      when "truehd", "mlp" then Mode::TrueHD
       else
         raise Error.new("Unsupported MPEG-TS audio codec: #{codec.inspect}")
       end
@@ -927,6 +985,7 @@ module Kino::Audio
       stream = CallbackPacketStreamIO.new(Bytes.empty) { next_track_packet }
       dec : SubDecoder = case @mode
       in .aac?     then AAC::ADTSDecoder.new(stream)
+      in .aaclatm? then AAC::LATMDecoder.new(stream)
       in .mp3?     then MP3::Decoder.new(stream)
       in .ac3?     then AC3::Decoder.new(stream, downmix_stereo: true)
       in .dts?     then DTS::Decoder.new(stream, downmix_stereo: true)

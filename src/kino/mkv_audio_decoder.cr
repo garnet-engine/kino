@@ -218,7 +218,7 @@ module Kino::Audio
         @aac = aac
         @sample_rate = aac.sample_rate
         @channels = aac.channels
-        @pcm_buf = Slice(Float32).new(AAC::FrameDecoder::FRAME_SAMPLES * @channels)
+        @pcm_buf = Slice(Float32).new(aac.frame_samples * @channels)
       in .flac?
         setup_flac!
       in .mp3?
@@ -348,8 +348,9 @@ module Kino::Audio
       when Mode::AAC
         aac = @aac
         return false unless aac
-        aac.decode_frame(pkt.data, @pcm_buf)
-        @pcm_frames = AAC::FrameDecoder::FRAME_SAMPLES
+        @pcm_buf = aac.decode_frame(pkt.data, @pcm_buf)
+        @sample_rate = aac.sample_rate
+        @pcm_frames = aac.frame_samples
         @pcm_cursor = 0
         true
       when Mode::RawPCM

@@ -145,6 +145,11 @@ module Kino::Audio
     @curr_frame : Slice(Float32)
     @have_prev : Bool = false
     @src_eof : Bool = false
+    @eof : Bool = false
+
+    def eof? : Bool
+      @eof
+    end
 
     def initialize(io : IO, *, sample_rate : Int32? = nil, @channels : Int32 = 2, format : Format? = nil, track_index : Int32 = 0)
       raise ArgumentError.new("Target channels must be 1 or 2, got #{@channels}") unless @channels == 1 || @channels == 2
@@ -180,6 +185,7 @@ module Kino::Audio
       @resamp_phase = (position % @sample_rate).to_i64
       @have_prev = false
       @src_eof = false
+      @eof = false
       @current_frame = frame
     end
 
@@ -263,7 +269,10 @@ module Kino::Audio
       written = 0
       while written < requested
         if @ch_cursor >= @ch_frames
-          break unless refill_channel_buffer!
+          unless refill_channel_buffer!
+            @eof = true
+            break
+          end
         end
         avail = @ch_frames - @ch_cursor
         take = Math.min(avail, requested - written)
@@ -277,7 +286,10 @@ module Kino::Audio
 
     private def read_resampled(buffer : Slice(Float32), requested : Int32) : Int32
       unless @have_prev
-        return 0 unless next_source_frame(@prev_frame)
+        unless next_source_frame(@prev_frame)
+          @eof = true
+          return 0
+        end
         @have_prev = true
         @src_eof = !next_source_frame(@curr_frame)
         @curr_frame.copy_from(@prev_frame) if @src_eof
@@ -288,7 +300,10 @@ module Kino::Audio
         while @resamp_phase >= @sample_rate
           # The final sample still occupies one source-frame interval.
           # Keep it as both endpoints until that interval is exhausted.
-          return written if @src_eof
+          if @src_eof
+            @eof = true
+            return written
+          end
           @resamp_phase -= @sample_rate
           @prev_frame.copy_from(@curr_frame)
           @src_eof = !next_source_frame(@curr_frame)
@@ -347,9 +362,90 @@ module Kino::Audio
           @ch_buf[frame_idx] = (sum / @source_channels.to_f32).clamp(-1.0_f32, 1.0_f32)
         end
       else
-        frames.times do |frame_idx|
-          @ch_buf[frame_idx * 2] = @src_chunk[frame_idx * @source_channels]
-          @ch_buf[frame_idx * 2 + 1] = @src_chunk[frame_idx * @source_channels + 1]
+        # Standard ITU-R BS.775 surround -> stereo downmix (SMPTE channel order).
+        k = 0.70710678_f32
+        case @source_channels
+        when 3 # L, R, C
+          norm = 1.0_f32 / (1.0_f32 + k)
+          frames.times do |frame_idx|
+            base = frame_idx * 3
+            l = @src_chunk[base]
+            r = @src_chunk[base + 1]
+            c = @src_chunk[base + 2]
+            @ch_buf[frame_idx * 2] = ((l + k * c) * norm).clamp(-1.0_f32, 1.0_f32)
+            @ch_buf[frame_idx * 2 + 1] = ((r + k * c) * norm).clamp(-1.0_f32, 1.0_f32)
+          end
+        when 4 # L, R, Ls, Rs
+          norm = 1.0_f32 / (1.0_f32 + k)
+          frames.times do |frame_idx|
+            base = frame_idx * 4
+            l = @src_chunk[base]
+            r = @src_chunk[base + 1]
+            ls = @src_chunk[base + 2]
+            rs = @src_chunk[base + 3]
+            @ch_buf[frame_idx * 2] = ((l + k * ls) * norm).clamp(-1.0_f32, 1.0_f32)
+            @ch_buf[frame_idx * 2 + 1] = ((r + k * rs) * norm).clamp(-1.0_f32, 1.0_f32)
+          end
+        when 5 # L, R, C, Ls, Rs
+          norm = 1.0_f32 / (1.0_f32 + 2.0_f32 * k)
+          frames.times do |frame_idx|
+            base = frame_idx * 5
+            l = @src_chunk[base]
+            r = @src_chunk[base + 1]
+            c = @src_chunk[base + 2]
+            ls = @src_chunk[base + 3]
+            rs = @src_chunk[base + 4]
+            @ch_buf[frame_idx * 2] = ((l + k * c + k * ls) * norm).clamp(-1.0_f32, 1.0_f32)
+            @ch_buf[frame_idx * 2 + 1] = ((r + k * c + k * rs) * norm).clamp(-1.0_f32, 1.0_f32)
+          end
+        when 6 # 5.1: L, R, C, LFE, Ls, Rs
+          norm = 1.0_f32 / (1.0_f32 + 2.0_f32 * k)
+          frames.times do |frame_idx|
+            base = frame_idx * 6
+            l = @src_chunk[base]
+            r = @src_chunk[base + 1]
+            c = @src_chunk[base + 2]
+            ls = @src_chunk[base + 4]
+            rs = @src_chunk[base + 5]
+            @ch_buf[frame_idx * 2] = ((l + k * c + k * ls) * norm).clamp(-1.0_f32, 1.0_f32)
+            @ch_buf[frame_idx * 2 + 1] = ((r + k * c + k * rs) * norm).clamp(-1.0_f32, 1.0_f32)
+          end
+        when 8 # 7.1: L, R, C, LFE, Ls, Rs, Lrs, Rrs
+          norm = 1.0_f32 / (1.0_f32 + 3.0_f32 * k)
+          frames.times do |frame_idx|
+            base = frame_idx * 8
+            l = @src_chunk[base]
+            r = @src_chunk[base + 1]
+            c = @src_chunk[base + 2]
+            ls = @src_chunk[base + 4]
+            rs = @src_chunk[base + 5]
+            lrs = @src_chunk[base + 6]
+            rrs = @src_chunk[base + 7]
+            @ch_buf[frame_idx * 2] = ((l + k * c + k * ls + k * lrs) * norm).clamp(-1.0_f32, 1.0_f32)
+            @ch_buf[frame_idx * 2 + 1] = ((r + k * c + k * rs + k * rrs) * norm).clamp(-1.0_f32, 1.0_f32)
+          end
+        else
+          # Generic multichannel fallback: L/R + center + remaining channels split L/R
+          norm = 1.0_f32 / (1.0_f32 + 2.0_f32 * k)
+          frames.times do |frame_idx|
+            base = frame_idx * @source_channels
+            l = @src_chunk[base]
+            r = @src_chunk[base + 1]
+            c = @src_chunk[base + 2]
+            extra_l = 0.0_f32
+            extra_r = 0.0_f32
+            i = 4
+            while i < @source_channels
+              if i.even?
+                extra_l += @src_chunk[base + i]
+              else
+                extra_r += @src_chunk[base + i]
+              end
+              i += 1
+            end
+            @ch_buf[frame_idx * 2] = ((l + k * c + k * extra_l) * norm).clamp(-1.0_f32, 1.0_f32)
+            @ch_buf[frame_idx * 2 + 1] = ((r + k * c + k * extra_r) * norm).clamp(-1.0_f32, 1.0_f32)
+          end
         end
       end
     end

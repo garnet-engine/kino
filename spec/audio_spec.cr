@@ -335,4 +335,79 @@ describe Kino::Audio do
       src_wav.delete
     end
   end
+
+  it "implements eof? and integrates with Kino::Mixer::DecoderSource and Kino::DSP::FilterDecoder" do
+    sr = 48_000
+    frames = 2048
+    stereo = Slice(Float32).new(frames * 2) do |i|
+      (0.5 * Math.sin(2.0 * Math::PI * 440.0 * (i // 2) / sr)).to_f32
+    end
+    wav = Kino::Audio.encode(Kino::Audio::Format::WAV, stereo, sample_rate: sr, channels: 2)
+
+    dec = Kino::Audio::Decoder.new(IO::Memory.new(wav, false), channels: 2)
+    dec.eof?.should be_false
+
+    buf = Slice(Float32).new(1024 * 2)
+    total = 0
+    while (n = dec.read(buf)) > 0
+      total += n
+    end
+    total.should eq(frames)
+    dec.eof?.should be_true
+
+    dec.seek(0_i64)
+    dec.eof?.should be_false
+    dec.read(buf).should eq(1024)
+    dec.eof?.should be_false
+
+    # Verify compatibility with Kino::Mixer::DecoderSource and Kino::DSP::FilterDecoder
+    dec2 = Kino::Audio::Decoder.new(IO::Memory.new(wav, false), channels: 2)
+    source = Kino::Mixer::DecoderSource.new(dec2)
+    source.eof?.should be_false
+    while source.read(buf) > 0
+    end
+    source.eof?.should be_true
+
+    dec3 = Kino::Audio::Decoder.new(IO::Memory.new(wav, false), channels: 2)
+    filtered = Kino::DSP::FilterDecoder.new(dec3)
+    filtered.eof?.should be_false
+    while filtered.read(buf) > 0
+    end
+    filtered.eof?.should be_true
+  end
+
+  it "downmixes 5.1 surround to stereo using ITU-R BS.775 without losing center or surround channels" do
+    sr = 48_000
+    frames = 4096
+    # Center-only 440 Hz sine in a 6-channel (5.1) WAV: L=0, R=0, C=sine, LFE=0, Ls=0, Rs=0
+    center_only = Slice(Float32).new(frames * 6, 0.0_f32)
+    frames.times do |i|
+      center_only[i * 6 + 2] = (0.5 * Math.sin(2.0 * Math::PI * 440.0 * i / sr)).to_f32
+    end
+    wav_c = Kino::Audio.encode(Kino::Audio::Format::WAV, center_only, sample_rate: sr, channels: 6)
+    stereo_c = Kino::Audio.decode(wav_c, channels: 2)
+    stereo_c.channels.should eq(2)
+    stereo_c.frames.should eq(frames)
+
+    # Expected ITU-R BS.775 gain on center: k / (1 + 2*k) where k = 0.70710678
+    k = 0.70710678_f32
+    expected_amp = 0.5_f32 * k / (1.0_f32 + 2.0_f32 * k)
+    peak_l = 0.0_f32
+    peak_r = 0.0_f32
+    frames.times do |i|
+      l = stereo_c.samples[i * 2].abs
+      r = stereo_c.samples[i * 2 + 1].abs
+      peak_l = l if l > peak_l
+      peak_r = r if r > peak_r
+    end
+    peak_l.should be_close(expected_amp, 0.01_f32)
+    peak_r.should be_close(expected_amp, 0.01_f32)
+
+    # Verify full-scale coherent 5.1 signal does not clip when downmixed
+    full_scale = Slice(Float32).new(1024 * 6, 0.99_f32)
+    wav_fs = Kino::Audio.encode(Kino::Audio::Format::WAV, full_scale, sample_rate: sr, channels: 6)
+    stereo_fs = Kino::Audio.decode(wav_fs, channels: 2)
+    stereo_fs.samples.all? { |s| s >= -1.0_f32 && s <= 1.0_f32 && !s.nan? }.should be_true
+    stereo_fs.samples[0].should be_close(0.99_f32, 0.01_f32)
+  end
 end

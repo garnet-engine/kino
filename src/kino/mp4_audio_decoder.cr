@@ -176,7 +176,7 @@ module Kino::Audio
         Mode::FLAC
       when "Opus"
         Mode::Opus
-      when "lpcm", "twos", "sowt", "raw ", "fl32", "fl64", "ulaw", "alaw"
+      when "lpcm", "twos", "sowt", "raw ", "fl32", "fl64", "in24", "in32", "ulaw", "alaw"
         Mode::RawPCM
       else
         raise Error.new("Unsupported MP4 audio codec: #{track.codec.inspect}")
@@ -187,6 +187,10 @@ module Kino::Audio
       oti = track.object_type_indication
       if oti == 0x6B_u8 || oti == 0x69_u8
         Mode::MP3
+      elsif oti == 0xA9_u8 || oti == 0xAA_u8 || oti == 0xAB_u8 || oti == 0xAC_u8
+        Mode::DTS
+      elsif oti == 0xA5_u8 || oti == 0xA6_u8
+        Mode::AC3
       else
         Mode::AAC
       end
@@ -204,7 +208,7 @@ module Kino::Audio
         @aac = aac
         @sample_rate = aac.sample_rate
         @channels = aac.channels
-        @pcm_buf = Slice(Float32).new(AAC::FrameDecoder::FRAME_SAMPLES * @channels)
+        @pcm_buf = Slice(Float32).new(aac.frame_samples * @channels)
       when Mode::FLAC
         setup_flac!
       when Mode::Opus
@@ -351,8 +355,9 @@ module Kino::Audio
       when Mode::AAC
         aac = @aac
         return false unless aac
-        aac.decode_frame(sample.data, @pcm_buf)
-        @pcm_frames = AAC::FrameDecoder::FRAME_SAMPLES
+        @pcm_buf = aac.decode_frame(sample.data, @pcm_buf)
+        @sample_rate = aac.sample_rate
+        @pcm_frames = aac.frame_samples
         @pcm_cursor = 0
         true
       when Mode::ALAC
@@ -380,7 +385,8 @@ module Kino::Audio
       bps = @track.bits_per_sample > 0 ? @track.bits_per_sample : 16
       case @track.codec
       when "ulaw", "alaw", "raw " then 1
-      when "fl32"                 then 4
+      when "in24"                 then 3
+      when "fl32", "in32"         then 4
       when "fl64"                 then 8
       else                             Math.max(1, bps // 8)
       end
@@ -392,7 +398,14 @@ module Kino::Audio
       frames = data.size // frame_bytes
       return false if frames <= 0
 
-      big_endian = @track.codec.in?("twos", "fl32", "fl64") || (@track.codec == "lpcm" && (@track.pcm_flags & 2) != 0)
+      big_endian = case @track.codec
+                   when "twos"
+                     true
+                   when "fl32", "fl64", "in24", "in32", "lpcm"
+                     (@track.pcm_flags & 2) != 0
+                   else
+                     false
+                   end
       is_float = @track.codec.in?("fl32", "fl64") || (@track.codec == "lpcm" && (@track.pcm_flags & 1) != 0)
       unsigned = @track.codec == "raw "
       companding = @track.codec.in?("ulaw", "alaw") ? @track.codec : nil
