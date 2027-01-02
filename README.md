@@ -79,3 +79,39 @@ end
 
 ALAC implementation, licensing, and packet API documentation live in the
 [kino-alac](https://github.com/kino-player/kino-alac) shard.
+
+## Scheduled audio playback
+
+`Kino::Audio::Session` connects Kino decoders to the stereo mixer. Use one
+thread to schedule and render. A path opens a file owned by the session,
+an IO stays caller-owned, and a byte slice is copied before playback.
+
+```crystal
+require "kino"
+
+session = Kino::Audio::Session.new
+begin
+  session.play_stream("intro.wav", at: 240_u64)
+  block = Slice(Float32).new(1024)
+  session.render(block)
+ensure
+  session.close
+end
+```
+
+For interactive music, run `Kino::Audio.measure_stream(path, sample_rate)`
+off the render thread. It scans to the end using a bounded buffer and returns
+the length in frames at that rate. Pass the resulting streams by sound name
+to `Kino::Audio::PlaylistSource.new(playlist, streams, sample_rate)`, then
+play it with `session.play_source`. The source opens additional cursors for
+overlapping sections before playback begins.
+
+### Optional Melody Bay patches
+
+With both `kino` and `melody-bay` installed, require `kino/melody_bay`.
+`Kino::Audio::PatchSource.new(patch, clips, streams: streams)` accepts a map
+of clip names to `Kino::Mixer::Sound` and a separate map of streaming names
+to paths or `MelodyBay::PatchStream` objects. Pass the result to
+`session.play_source`. The bridge exposes trigger scheduling, parameter
+ramps, probes and peak stream buffer usage. To test this combination, run
+`crystal spec integration/melody_bay_spec.cr`.
