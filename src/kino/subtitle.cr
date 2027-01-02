@@ -497,26 +497,26 @@ module Kino::Subtitle
     end
 
     cues = [] of Cue
-    vob_cues.each_with_index do |(vc, pkt_dur), idx|
-      end_time = vc.end_pts || (pkt_dur > 0.0 ? vc.pts + pkt_dur : nil)
+    vob_cues.each_with_index do |(vob_cue, pkt_dur), idx|
+      end_time = vob_cue.end_pts || (pkt_dur > 0.0 ? vob_cue.pts + pkt_dur : nil)
       if end_time.nil?
         end_time = if idx + 1 < vob_cues.size
                      vob_cues[idx + 1][0].pts
                    else
-                     vc.pts + 5.0
+                     vob_cue.pts + 5.0
                    end
       end
-      end_time = vc.pts + 5.0 if end_time <= vc.pts
+      end_time = vob_cue.pts + 5.0 if end_time <= vob_cue.pts
 
-      ov = vc.overlay
+      ov = vob_cue.overlay
       bm = BitmapOverlay.new(ov.x, ov.y, ov.width, ov.height, ov.rgba)
       cues << Cue.new(
-        start_time: vc.pts,
+        start_time: vob_cue.pts,
         end_time: end_time,
         plain_text: "",
         spans: [] of Span,
-        play_res_x: vc.video_width > 0 ? vc.video_width : res_x,
-        play_res_y: vc.video_height > 0 ? vc.video_height : res_y,
+        play_res_x: vob_cue.video_width > 0 ? vob_cue.video_width : res_x,
+        play_res_y: vob_cue.video_height > 0 ? vob_cue.video_height : res_y,
         bitmap: bm,
       )
     end
@@ -552,9 +552,9 @@ module Kino::Subtitle
     res_y = decoder.video_height > 0 ? decoder.video_height : 480
     resolved_lang = if language != "und"
                       language
-                    elsif (ti = track_index) && (t = parsed_idx.tracks.find { |tr| tr.index == ti })
+                    elsif (ti = track_index) && (t = parsed_idx.tracks.find { |track| track.index == ti })
                       t.id
-                    elsif t = parsed_idx.tracks.find { |tr| tr.index == parsed_idx.lang_index } || parsed_idx.tracks.first?
+                    elsif t = parsed_idx.tracks.find { |track| track.index == parsed_idx.lang_index } || parsed_idx.tracks.first?
                       t.id
                     else
                       "und"
@@ -749,26 +749,26 @@ module Kino::Subtitle
     name : String,
   ) : Track
     cues = [] of Cue
-    vob_cues.each_with_index do |vc, idx|
-      end_time = vc.end_pts
+    vob_cues.each_with_index do |vob_cue, idx|
+      end_time = vob_cue.end_pts
       if end_time.nil?
         end_time = if idx + 1 < vob_cues.size
                      vob_cues[idx + 1].pts
                    else
-                     vc.pts + 5.0
+                     vob_cue.pts + 5.0
                    end
       end
-      end_time = vc.pts + 5.0 if end_time <= vc.pts
+      end_time = vob_cue.pts + 5.0 if end_time <= vob_cue.pts
 
-      ov = vc.overlay
+      ov = vob_cue.overlay
       bm = BitmapOverlay.new(ov.x, ov.y, ov.width, ov.height, ov.rgba)
       cues << Cue.new(
-        start_time: vc.pts,
+        start_time: vob_cue.pts,
         end_time: end_time,
         plain_text: "",
         spans: [] of Span,
-        play_res_x: vc.video_width > 0 ? vc.video_width : default_w,
-        play_res_y: vc.video_height > 0 ? vc.video_height : default_h,
+        play_res_x: vob_cue.video_width > 0 ? vob_cue.video_width : default_w,
+        play_res_y: vob_cue.video_height > 0 ? vob_cue.video_height : default_h,
         bitmap: bm,
       )
     end

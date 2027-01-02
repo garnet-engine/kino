@@ -236,7 +236,6 @@ module Kino::Audio
       companding = case desc.format_id
                    when CAF::FORMAT_ULAW then "ulaw"
                    when CAF::FORMAT_ALAW then "alaw"
-                   else                       nil
                    end
       bytes_per_sample = if companding
                            1
@@ -259,10 +258,10 @@ module Kino::Audio
       out_idx = 0
       frames.times do |frame_idx|
         base = frame_idx * frame_bytes
-        @channels.times do |ch|
+        @channels.times do |channel|
           @pcm_buf[out_idx] = ::Kino::PCM.decode_sample(
             data,
-            base + ch * bytes_per_sample,
+            base + channel * bytes_per_sample,
             bytes_per_sample,
             big_endian: big_endian,
             float: is_float,
@@ -373,17 +372,21 @@ module Kino::Audio
       when 0x5756_u16 # WAVE_FORMAT_WAVPACK
         Mode::WavPack
       else
-        case track.codec.downcase
-        when "pcm", "pcm_float", "alaw", "mulaw" then Mode::RawPCM
-        when "mp3"                               then Mode::MP3
-        when "aac"                               then Mode::AAC
-        when "ac3", "eac3"                       then Mode::AC3
-        when "dts"                               then Mode::DTS
-        when "truehd", "mlp"                     then Mode::TrueHD
-        when "wavpack", "wvpk"                   then Mode::WavPack
-        else
-          raise Error.new("Unsupported AVI audio codec: #{track.codec.inspect}")
-        end
+        mode_from_codec(track)
+      end
+    end
+
+    private def mode_from_codec(track : AVI::Track) : Mode
+      case track.codec.downcase
+      when "pcm", "pcm_float", "alaw", "mulaw" then Mode::RawPCM
+      when "mp3"                               then Mode::MP3
+      when "aac"                               then Mode::AAC
+      when "ac3", "eac3"                       then Mode::AC3
+      when "dts"                               then Mode::DTS
+      when "truehd", "mlp"                     then Mode::TrueHD
+      when "wavpack", "wvpk"                   then Mode::WavPack
+      else
+        raise Error.new("Unsupported AVI audio codec: #{track.codec.inspect}")
       end
     end
 
@@ -467,7 +470,6 @@ module Kino::Audio
       companding = case tag
                    when AVI::WAVE_FORMAT_MULAW then "ulaw"
                    when AVI::WAVE_FORMAT_ALAW  then "alaw"
-                   else                             nil
                    end
       bytes_per_sample = companding ? 1 : Math.max(1, bps // 8)
       frame_bytes = @channels * bytes_per_sample
@@ -482,10 +484,10 @@ module Kino::Audio
       out_idx = 0
       frames.times do |frame_idx|
         base = frame_idx * frame_bytes
-        @channels.times do |ch|
+        @channels.times do |channel|
           @pcm_buf[out_idx] = ::Kino::PCM.decode_sample(
             data,
-            base + ch * bytes_per_sample,
+            base + channel * bytes_per_sample,
             bytes_per_sample,
             big_endian: false,
             float: is_float,
@@ -633,7 +635,6 @@ module Kino::Audio
       companding = case @track.codec
                    when "mulaw" then "ulaw"
                    when "alaw"  then "alaw"
-                   else              nil
                    end
       bps = @track.sample_size > 0 ? @track.sample_size : 16
       bytes_per_sample = companding ? 1 : Math.max(1, bps // 8)
@@ -648,10 +649,10 @@ module Kino::Audio
       out_idx = 0
       frames.times do |frame_idx|
         base = frame_idx * frame_bytes
-        @channels.times do |ch|
+        @channels.times do |channel|
           @pcm_buf[out_idx] = ::Kino::PCM.decode_sample(
             data,
-            base + ch * bytes_per_sample,
+            base + channel * bytes_per_sample,
             bytes_per_sample,
             big_endian: false,
             float: false,
@@ -820,7 +821,6 @@ module Kino::Audio
       companding = case @track.format_tag
                    when 0x0007_u16 then "ulaw"
                    when 0x0006_u16 then "alaw"
-                   else                 nil
                    end
       bytes_per_sample = companding ? 1 : Math.max(1, bps // 8)
       frame_bytes = @channels * bytes_per_sample
@@ -835,10 +835,10 @@ module Kino::Audio
       out_idx = 0
       frames.times do |frame_idx|
         base = frame_idx * frame_bytes
-        @channels.times do |ch|
+        @channels.times do |channel|
           @pcm_buf[out_idx] = ::Kino::PCM.decode_sample(
             data,
-            base + ch * bytes_per_sample,
+            base + channel * bytes_per_sample,
             bytes_per_sample,
             big_endian: false,
             float: is_float,

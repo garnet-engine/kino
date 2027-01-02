@@ -159,12 +159,7 @@ module Kino::Audio
     private def resolve_mode(track : MP4::TrackInfo) : Mode
       case track.codec
       when "mp4a"
-        oti = track.object_type_indication
-        if oti == 0x6B_u8 || oti == 0x69_u8
-          Mode::MP3
-        else
-          Mode::AAC
-        end
+        mp4a_mode(track)
       when ".mp3"
         Mode::MP3
       when "ac-3", "ec-3"
@@ -185,6 +180,15 @@ module Kino::Audio
         Mode::RawPCM
       else
         raise Error.new("Unsupported MP4 audio codec: #{track.codec.inspect}")
+      end
+    end
+
+    private def mp4a_mode(track : MP4::TrackInfo) : Mode
+      oti = track.object_type_indication
+      if oti == 0x6B_u8 || oti == 0x69_u8
+        Mode::MP3
+      else
+        Mode::AAC
       end
     end
 

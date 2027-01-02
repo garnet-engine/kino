@@ -376,6 +376,10 @@ module Kino::Audio
       return Format::MKV if ebml_magic?(header)
       return Format::ASF if asf_magic?(header)
       return Format::FLV if flv_magic?(header)
+      sniff_fourcc(header)
+    end
+
+    private def sniff_fourcc(header : Bytes) : Format?
       case String.new(header[0, 4])
       when "caff" then Format::CAF
       when "fLaC" then Format::FLAC
@@ -400,6 +404,10 @@ module Kino::Audio
       when "NSFE"         then return Format::NSF
       end
       return Format::NSF if header.size >= 5 && magic4 == "NESM" && header[4] == 0x1A_u8
+      sniff_module_magic(header)
+    end
+
+    private def sniff_module_magic(header : Bytes) : Format?
       return Format::XM if header.size >= 17 && String.new(header[0, 17]) == "Extended Module: "
       return Format::SPC if header.size >= 27 && String.new(header[0, 27]) == "SNES-SPC700 Sound File Data"
       return Format::S3M if header.size >= 48 && String.new(header[44, 4]) == "SCRM"
@@ -446,11 +454,8 @@ module Kino::Audio
 
     private def dts_sync?(header : Bytes) : Bool
       return false if header.size < 4
-      b0, b1, b2, b3 = header[0], header[1], header[2], header[3]
-      (b0 == 0x7F_u8 && b1 == 0xFE_u8 && b2 == 0x80_u8 && b3 == 0x01_u8) ||
-        (b0 == 0xFE_u8 && b1 == 0x7F_u8 && b2 == 0x01_u8 && b3 == 0x80_u8) ||
-        (b0 == 0x1F_u8 && b1 == 0xFF_u8 && b2 == 0xE8_u8 && b3 == 0x00_u8) ||
-        (b0 == 0xFF_u8 && b1 == 0x1F_u8 && b2 == 0x00_u8 && b3 == 0xE8_u8)
+      sync = IO::ByteFormat::BigEndian.decode(UInt32, header[0, 4])
+      {0x7FFE8001_u32, 0xFE7F0180_u32, 0x1FFFE800_u32, 0xFF1F00E8_u32}.includes?(sync)
     end
 
     private def truehd_sync?(header : Bytes) : Bool
