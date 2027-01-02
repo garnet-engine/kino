@@ -291,4 +291,100 @@ describe Kino::Video do
       end
     end
   end
+
+  it "reorders B-frame streams to presentation order and decodes ASF H.264, AVI VP8, FLV AV1, and MKV ProRes with high PSNR" do
+    ffmpeg = Process.find_executable("ffmpeg")
+    next unless ffmpeg
+
+    width = 160
+    height = 128
+    ysize = width * height
+    frame_bytes = ysize * 3 // 2
+
+    cases = [] of Tuple(String, Array(String), Bool)
+    cases << {".mp4", ["-c:v", "libx264", "-profile:v", "high", "-bf", "3", "-pix_fmt", "yuv420p", "-movflags", "+faststart"], true}
+    cases << {".asf", ["-c:v", "libx264", "-profile:v", "baseline", "-pix_fmt", "yuv420p", "-f", "asf"], true}
+    cases << {".avi", ["-c:v", "libvpx", "-pix_fmt", "yuv420p", "-deadline", "realtime", "-cpu-used", "8"], false}
+    cases << {".mkv", ["-c:v", "prores_ks", "-profile:v", "2", "-pix_fmt", "yuv422p10le"], false}
+    if Kino::HW.decode_supported?("av01")
+      cases << {".flv", ["-c:v", "libsvtav1", "-pix_fmt", "yuv420p", "-preset", "12", "-f", "flv"], true}
+    end
+
+    cases.each do |ext, codec_args, use_hw|
+      vid_file = File.tempfile("kino-vid-fix", ext)
+      ref_file = File.tempfile("kino-vid-ref", ".raw")
+      begin
+        enc = Process.run(
+          ffmpeg,
+          [
+            "-y", "-v", "error",
+            "-f", "lavfi", "-i", "testsrc2=size=#{width}x#{height}:rate=25:duration=0.6",
+            *codec_args,
+            vid_file.path,
+          ],
+          output: Process::Redirect::Close,
+          error: Process::Redirect::Close,
+        )
+        next unless enc.success?
+
+        ref_dec = Process.run(
+          ffmpeg,
+          [
+            "-y", "-v", "error",
+            "-i", vid_file.path,
+            "-f", "rawvideo", "-pix_fmt", "yuv420p",
+            ref_file.path,
+          ],
+          output: Process::Redirect::Close,
+          error: Process::Redirect::Close,
+        )
+        ref_dec.success?.should be_true
+        ref = File.read(ref_file.path).to_slice
+
+        File.open(vid_file.path, "rb") do |io|
+          dec = Kino::Video::Decoder.new(io, hardware: use_hw)
+          begin
+            pts_list = [] of Float64
+            y_buf = Bytes.new(ysize)
+            u_buf = Bytes.new(ysize // 4)
+            v_buf = Bytes.new(ysize // 4)
+            n = 0
+            dec.each_frame do |frame|
+              pts_list << frame.pts
+              frame.to_i420(y_buf, u_buf, v_buf)
+              if (n + 1) * frame_bytes <= ref.size
+                ref_y = ref[n * frame_bytes, ysize]
+                mse = 0.0
+                ysize.times do |i|
+                  d = y_buf[i].to_f64 - ref_y[i].to_f64
+                  mse += d * d
+                end
+                mse /= ysize.to_f64
+                psnr = mse < 1e-6 ? 99.0 : 10.0 * Math.log10(65025.0 / mse)
+                psnr.should be > 45.0
+              end
+              n += 1
+            end
+
+            n.should be >= 10
+            pts_list.should eq(pts_list.sort)
+
+            # Verify seek clears reorder buffer and resumes in presentation order
+            if ext == ".mp4"
+              dec.seek(0.2).should be_true
+              seek_pts = [] of Float64
+              dec.each_frame { |f| seek_pts << f.pts }
+              seek_pts.empty?.should be_false
+              seek_pts.should eq(seek_pts.sort)
+            end
+          ensure
+            dec.close
+          end
+        end
+      ensure
+        vid_file.delete
+        ref_file.delete
+      end
+    end
+  end
 end
