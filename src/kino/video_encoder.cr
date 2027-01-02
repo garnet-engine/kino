@@ -211,6 +211,16 @@ module Kino::Video
       end
     end
 
+    # Opens an encoder, yields it to the block, and closes it automatically.
+    def self.open(*args, **kwargs, &)
+      encoder = new(*args, **kwargs)
+      begin
+        yield encoder
+      ensure
+        encoder.close
+      end
+    end
+
     # Releases all encoder resources.
     def close : Nil
       return if @closed
