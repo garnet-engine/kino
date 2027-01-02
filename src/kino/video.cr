@@ -331,6 +331,7 @@ module Kino::Video
     @reorder_buffer : Array({Frame, Float64}) = [] of {Frame, Float64}
     @reorder_dts_queue : Deque({Float64, Float64}) = Deque({Float64, Float64}).new
     @reorder_eof : Bool = false
+    @hevc_flushed : Bool = false
     @avi_poc_tracker : H264PocTracker? = nil
     @pending_sort_key : Float64? = nil
 
@@ -377,8 +378,12 @@ module Kino::Video
         "Software (Kino::MPEG2)"
       elsif @mode.pro_res?
         "Software (Kino::ProRes)"
-      elsif @mode.hevc? || @mode.vp9? || @mode.av1?
-        HW.backend_name
+      elsif @mode.hevc?
+        "Software (Kino::HEVC)"
+      elsif @mode.vp9?
+        "Software (Kino::VP9)"
+      elsif @mode.av1?
+        "Software (Kino::AV1)"
       else
         "Raw RGBA8"
       end
@@ -405,6 +410,7 @@ module Kino::Video
       @reorder_buffer.clear
       @reorder_dts_queue.clear
       @reorder_eof = false
+      @hevc_flushed = false
       @avi_poc_tracker.try(&.reset)
       @pending_sort_key = nil
       @h264.try(&.reset)
@@ -669,9 +675,6 @@ module Kino::Video
     end
 
     private def setup_hevc_codec!(codec_config : Bytes, hardware : Bool) : Mode
-      unless hardware && HW.decode_supported?("hvc1")
-        raise Error.new("HEVC video decoding requires platform hardware acceleration (#{HW.backend_name})")
-      end
       @hevc = if codec_config.empty? || @annex_b
                 HEVC::Decoder.new(hardware: hardware)
               else
@@ -682,9 +685,6 @@ module Kino::Video
     end
 
     private def setup_vp9_codec!(codec_config : Bytes, hardware : Bool) : Mode
-      unless hardware && HW.decode_supported?("vp09")
-        raise Error.new("VP9 video decoding requires platform hardware acceleration (#{HW.backend_name})")
-      end
       # Matroska V_VP9 CodecPrivate uses TLV format rather than ISO vpcC;
       # pass empty config for MKV so Kino::VP9::Decoder synthesizes vpcC from the keyframe.
       vp9_cfg = @container.mp4? ? codec_config : Bytes.empty
@@ -693,9 +693,6 @@ module Kino::Video
     end
 
     private def setup_av1_codec!(codec_config : Bytes, hardware : Bool) : Mode
-      unless hardware && HW.decode_supported?("av01")
-        raise Error.new("AV1 video decoding requires platform hardware acceleration (#{HW.backend_name})")
-      end
       @av1 = AV1::Decoder.new(codec_config, width: @width, height: @height, hardware: hardware)
       Mode::AV1
     end
@@ -706,7 +703,15 @@ module Kino::Video
 
     private def read_raw_frame : Frame?
       return @decode_queue.shift unless @decode_queue.empty?
-      decode_next_sample
+      if frame = decode_next_sample
+        return frame
+      end
+      if (hevc = @hevc) && !@hevc_flushed
+        @hevc_flushed = true
+        hevc.flush.each { |f| @decode_queue << update_dimensions(f) }
+        return @decode_queue.shift unless @decode_queue.empty?
+      end
+      nil
     end
 
     private def read_reordered_frame : Frame?
